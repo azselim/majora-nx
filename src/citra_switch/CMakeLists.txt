@@ -81,11 +81,13 @@ if (ENABLE_MM3D_PRESENTATION)
     set(DEKOPON_APP_NAME "Majora NX")
     set(DEKOPON_APP_AUTHOR "azselim, DekUI contributors, PalindromicBreadLoaf \& Azahar Team")
     set(DEKOPON_NRO_NAME "majora-nx.nro")
+    set(DEKOPON_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon_majora_nx.jpg")
     set(DEKOPON_RELEASE_REPO "" CACHE STRING "GitHub owner/repo the in-app updater checks (empty disables it)")
 else()
     set(DEKOPON_APP_NAME "Dekopon")
     set(DEKOPON_APP_AUTHOR "Azahar Team \& PalindromicBreadLoaf")
     set(DEKOPON_NRO_NAME "dekopon.nro")
+    set(DEKOPON_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
     set(DEKOPON_RELEASE_REPO "PalindromicBreadLoaf/dekopon" CACHE STRING "GitHub owner/repo the in-app updater checks (empty disables it)")
 endif()
 target_compile_definitions(citra_switch PRIVATE CURL_STATICLIB DEKOPON_VERSION="${DEKOPON_VERSION}"
@@ -167,13 +169,13 @@ if (ENABLE_DEKO3D)
     nx_create_nro(citra_switch
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${DEKOPON_NRO_NAME}"
         NACP "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nacp"
-        ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg"
+        ICON "${DEKOPON_APP_ICON}"
         ROMFS dekopon_romfs
     )
 else()
     nx_create_nro(citra_switch
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${DEKOPON_NRO_NAME}"
         NACP "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nacp"
-        ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg"
+        ICON "${DEKOPON_APP_ICON}"
     )
 endif()
