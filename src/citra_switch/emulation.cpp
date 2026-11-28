@@ -148,6 +148,10 @@ constexpr int kScreenGapStep = 4;
 // Kept consistent with Settings so the first press advances past the boot default.
 std::size_t s_layout_index = 0;
 
+#ifdef ENABLE_MM3D_PRESENTATION
+bool s_dekui_layout_applied = false;
+#endif
+
 // Bitmask of presets R3 cycles through. Bit i set means preset i is in the rotation.
 std::atomic<std::uint32_t> s_layout_cycle_mask{(1u << s_layout_presets.size()) - 1};
 
@@ -396,14 +400,20 @@ bool BootRom(const std::string& rom_arg) {
     ApplyPerGameConfig(settings_program_id);
 #ifdef ENABLE_MM3D_PRESENTATION
     DekUI::PrepareBoot(settings_program_id);
-    // DekUI widens the top screen into a single 16:9 view. A saved per-game config wins.
-    if (settings_program_id == DekUI::kTitleId && !HasPerGameConfig(settings_program_id)) {
+    // The screen layout is never saved, so DekUI builds start each session single-screen.
+    // MM3D always boots that way: DekUI widens its top screen into a single 16:9 view.
+    const bool is_mm3d = settings_program_id == DekUI::kTitleId;
+    if (!s_dekui_layout_applied || is_mm3d) {
+        s_dekui_layout_applied = true;
         Settings::values.layout_option = Settings::LayoutOption::TopScreenOnly;
         Settings::values.swap_screen = false;
         Settings::values.upright_screen = false;
         Settings::values.upright_screen_flipped = false;
-        Settings::values.render_3d = Settings::StereoRenderOption::Off;
         SyncLayoutIndex();
+    }
+    // 3D is saved per game, so a per-game config keeps its choice.
+    if (is_mm3d && !HasPerGameConfig(settings_program_id)) {
+        Settings::values.render_3d = Settings::StereoRenderOption::Off;
     }
 #endif
 

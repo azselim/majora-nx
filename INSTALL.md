@@ -30,7 +30,7 @@ Re-run the script after updating Dekopon-DekUI so the game resources match the n
 
 Copy `dekopon-dekui.nro` to `sdmc:/switch/` (or any folder the Homebrew Menu scans) and launch it. Dekopon-DekUI keeps its data in `sdmc:/switch/dekopon-dekui/`, separate from a regular Dekopon install, so the two can be used side by side.
 
-Launch the game from the library. On first boot Majora's Mask 3D starts in the single-screen layout. To change the layout permanently, save a per-game configuration from the quick menu.
+Launch the game from the library. Dekopon-DekUI starts in the single-screen (top screen only) layout, and Majora's Mask 3D always boots that way. You can switch layouts from the quick menu for the current session; the layout is not saved between launches.
 
 ## Controls
 
