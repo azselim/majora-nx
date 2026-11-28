@@ -21,6 +21,7 @@ Azahar (3DS emulator, 2126.1.1)
 ```
 
 Majora NX is an independent project. Please don't report its issues to Azahar, Dekopon or DekUI.
+
 **I have no real plans to maintain this,** so please fork the project and play with it as you'd like.
 
 ## What you get
