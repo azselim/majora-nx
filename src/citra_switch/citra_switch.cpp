@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <string>
 #include <utility>
+#include <sys/stat.h>
 #include <switch.h>
 
 #include "citra_switch/amiibo_session.h"
@@ -399,6 +400,15 @@ int main(int argc, char* argv[]) {
     SwitchFrontend::InitializeInput();
 
     std::string pending_rom = (argc > 1 && argv[1] != nullptr) ? argv[1] : std::string{};
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (pending_rom.empty() && SwitchFrontend::IsGameAutoBootEnabled()) {
+        const std::string game = SwitchFrontend::GetPaths().roms_dir + "mm3d.cci";
+        struct stat info {};
+        if (stat(game.c_str(), &info) == 0 && S_ISREG(info.st_mode)) {
+            pending_rom = game;
+        }
+    }
+#endif
 
     while (appletMainLoop()) {
         std::string rom;

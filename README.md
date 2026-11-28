@@ -67,7 +67,8 @@ In short:
 
 1. Run `tools/mm3d/prepare_switch_release.py --rom <your dump> --output <SD card>` on a PC.
 2. Copy `majora-nx.nro` to `sdmc:/switch/`.
-3. Launch **Majora NX** from the Homebrew Menu and start the game from the library.
+3. Launch **Majora NX** from the Homebrew Menu. It boots straight into the game, and quitting from the
+   quick menu returns to the game list. Turn this off with **Settings > General > Boot Game On Launch**.
 
 Majora NX keeps everything in `sdmc:/switch/majora-nx/`, so it can sit beside a regular Dekopon install.
 

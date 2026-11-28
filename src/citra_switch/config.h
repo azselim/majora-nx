@@ -93,6 +93,10 @@ void RecordSeenVersion(const std::string& version);
 bool IsWhatsNewCardEnabled();
 void SetWhatsNewCardEnabled(bool enabled);
 
+// Whether launching Majora NX boots the game in the ROM folder instead of opening the game list.
+bool IsGameAutoBootEnabled();
+void SetGameAutoBootEnabled(bool enabled);
+
 // How many times Dekopon has been started.
 int GetLaunchCount();
 

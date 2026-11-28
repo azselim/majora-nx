@@ -786,6 +786,14 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
                     EntryFlag::None, QuickSection::System},
                    IsPauseInQuickMenu, SetPauseInQuickMenu, false);
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    t.Group("Launch");
+    t << LocalBool("auto_boot_game",
+                   {"Boot Game On Launch",
+                    "Starts roms/mm3d.cci right away instead of opening the game list."},
+                   IsGameAutoBootEnabled, SetGameAutoBootEnabled, true);
+#endif
+
     t.Group("Updates");
     t << LocalChoice(
         "update_channel",

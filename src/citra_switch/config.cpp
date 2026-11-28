@@ -75,6 +75,7 @@ SwitchFrontend::UpdateChannel s_update_channel = SwitchFrontend::UpdateChannel::
 std::string s_dismissed_update_tag;
 std::string s_last_seen_version;
 bool s_whats_new_card = true;
+bool s_game_auto_boot = true;
 
 // Pushes the picked image onto the three camera slots the CAM service reads.
 void ApplyCameraSettings() {
@@ -483,6 +484,14 @@ bool IsWhatsNewCardEnabled() {
 
 void SetWhatsNewCardEnabled(bool enabled) {
     s_whats_new_card = enabled;
+}
+
+bool IsGameAutoBootEnabled() {
+    return s_game_auto_boot;
+}
+
+void SetGameAutoBootEnabled(bool enabled) {
+    s_game_auto_boot = enabled;
 }
 
 MenuDirections RotateMenuDirections(MenuDirections pressed) {

@@ -30,7 +30,7 @@ Re-run the script after updating Majora NX so the game resources match the new r
 
 Copy `majora-nx.nro` to `sdmc:/switch/` (or any folder the Homebrew Menu scans) and launch it. Majora NX keeps its data in `sdmc:/switch/majora-nx/`, separate from a regular Dekopon install, so the two can be used side by side.
 
-Launch the game from the library. **Screen Layout** defaults to **Top screen only**. It is a normal saved setting: change it in **Settings > Layout** or the quick menu's **Display** page, and override it per game like any other setting.
+Majora NX boots straight into `roms/mm3d.cci` when it finds it, and quitting the game returns to the game list. Turn this off with **Settings > General > Boot Game On Launch**. **Screen Layout** defaults to **Top screen only**. It is a normal saved setting: change it in **Settings > Layout** or the quick menu's **Display** page, and override it per game like any other setting.
 
 ## Controls
 
