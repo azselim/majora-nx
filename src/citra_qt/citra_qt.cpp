@@ -1,8 +1,29 @@
+#ifdef ENABLE_MM3D_GAME_FOLDER
+#include "mm3d/game_folder.h"
+#include "mm3d/game_setup.h"
+#include "mm3d/controller_autoconfig.h"
+#endif
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/player_settings.h"
+#include "mm3d/shader_cache_reset.h"
+#include "mm3d/translation.h"
+#include "mm3d/player_settings_bridge.h"
+#include "citra_qt/configuration/configure_cheats.h"
+#include "citra_qt/configuration/configure_input.h"
+#include <QScopedValueRollback>
+#include <QDialogButtonBox>
+#include <QDesktopServices>
+#endif
 // Copyright 2024-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
 #include <clocale>
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/pause_control.h"
+#include "mm3d/diagnostics.h"
+#include <imgui.h>
+#endif
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -69,6 +90,7 @@
 #include "citra_qt/dumping/dumping_dialog.h"
 #include "citra_qt/game_list.h"
 #include "citra_qt/hotkeys.h"
+#include "citra_qt/fullscreen_shortcut.h"
 #include "citra_qt/loading_screen.h"
 #include "citra_qt/movie/movie_play_dialog.h"
 #include "citra_qt/movie/movie_record_dialog.h"
@@ -266,6 +288,9 @@ GMainWindow::GMainWindow(Core::System& system_)
     Debugger::ToggleConsole();
 
     QStringList args = QApplication::arguments();
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    args = QStringList{args.first()};
+#endif
     QString game_path;
     std::optional<bool> fullscreen_override;
     for (int i = 1; i < args.size(); ++i) {
@@ -492,6 +517,23 @@ GMainWindow::GMainWindow(Core::System& system_)
     render_window->setWindowIcon(azahar_icon);
     secondary_window->setWindowIcon(azahar_icon);
 
+#ifdef ENABLE_MM3D_GAME_FOLDER
+#ifdef __APPLE__
+    // Qt promotes the menu bar to macOS's global application menu. Hiding the
+    // widget alone leaves Azahar's Preferences and emulator actions available.
+    ui->menubar->setNativeMenuBar(false);
+#endif
+    ui->menubar->clear();
+    ui->menubar->hide();
+    setWindowIcon(QIcon());render_window->setWindowIcon(QIcon());
+    ui->action_Show_Status_Bar->setChecked(false);
+    statusBar()->hide();
+    for(auto* menu:ui->menubar->findChildren<QMenu*>())
+        for(auto* action:menu->actions())action->setShortcut(QKeySequence());
+    game_list->hide();
+    game_list_placeholder->hide();
+    game_path = MM3D::GameFolder::Rom();
+#endif
     show();
 
 #ifdef __APPLE__
@@ -578,6 +620,9 @@ void GMainWindow::InitializeWidgets() {
             render_window->show();
             render_window->setFocus();
             render_window->activateWindow();
+#ifdef ENABLE_MM3D_PRESENTATION
+            MM3D::PlayerSettings::startup_hint_requested.store(true);
+#endif
         }
     });
 
@@ -857,6 +902,9 @@ void GMainWindow::InitializeSaveStateMenuActions() {
 
 void GMainWindow::InitializeHotkeys() {
     hotkey_registry.LoadHotkeys();
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    return; // F1 and fullscreen are handled by the presentation event filter.
+#endif
     hotkey_registry.buttonMonitor.start(16);
     LOG_DEBUG(Frontend, "Initializing hotkeys");
     const QString main_window = QStringLiteral("Main Window");
@@ -923,16 +971,7 @@ void GMainWindow::InitializeHotkeys() {
     };
 
     connect_shortcut(QStringLiteral("Toggle Screen Layout"), &GMainWindow::ToggleScreenLayout);
-    connect_shortcut(QStringLiteral("Exit Fullscreen"), [&] {
-        if (emulation_running) {
-            if (secondary_window->isActiveWindow()) {
-                secondary_window->showNormal();
-            } else {
-                ui->action_Fullscreen->setChecked(false);
-                ToggleFullscreen();
-            }
-        }
-    });
+    connect_shortcut(QStringLiteral("Exit Fullscreen"), &GMainWindow::ExitFullscreen);
 
     connect_shortcut(QStringLiteral("Toggle Per-Application Speed"), [&] {
         if (!hotkey_registry
@@ -946,7 +985,7 @@ void GMainWindow::InitializeHotkeys() {
     connect_shortcut(QStringLiteral("Toggle Texture Dumping"),
                      [&] { Settings::values.dump_textures = !Settings::values.dump_textures; });
     connect_shortcut(QStringLiteral("Toggle Custom Textures"),
-                     [&] { Settings::values.custom_textures = !Settings::values.custom_textures; });
+                     [&] { MM3D::PlayerSettings::set_textures.store(!Settings::values.custom_textures.GetValue()); });
 
     connect_shortcut(QStringLiteral("Toggle Turbo Mode"),
                      [&] { GMainWindow::SetTurboEnabled(!GMainWindow::IsTurboEnabled()); });
@@ -987,6 +1026,14 @@ void GMainWindow::InitializeHotkeys() {
 }
 
 void GMainWindow::SetDefaultUIGeometry() {
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    const QRect available = screen()->availableGeometry();
+    const int unit = std::max(1, std::min(available.width() * 4 / 5 / 16,
+                                         available.height() * 4 / 5 / 9));
+    const QSize size(16 * unit, 9 * unit);
+    setGeometry(QRect(available.center() - QPoint(size.width() / 2, size.height() / 2),
+                      size));
+#else
     // geometry: 55% of the window contents are in the upper screen half, 45% in the lower half
     const QRect screenRect = screen()->geometry();
 
@@ -996,10 +1043,13 @@ void GMainWindow::SetDefaultUIGeometry() {
     const int y = (screenRect.y() + screenRect.height()) / 2 - h * 55 / 100;
 
     setGeometry(x, y, w, h);
+#endif
 }
 
 void GMainWindow::RestoreUIState() {
+#ifndef ENABLE_MM3D_GAME_FOLDER
     restoreGeometry(UISettings::values.geometry);
+#endif
     restoreState(UISettings::values.state);
     render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
     secondary_window->restoreGeometry(UISettings::values.secondarywindow_geometry);
@@ -1010,6 +1060,13 @@ void GMainWindow::RestoreUIState() {
 
     game_list->LoadInterfaceLayout();
 
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    UISettings::values.single_window_mode=true;
+    UISettings::values.show_status_bar=false;
+    // Player builds use the stable audio path; do not inherit Azahar's
+    // audio-stretching default from an existing shared configuration.
+    Settings::values.enable_audio_stretching=false;
+#endif
     ui->action_Single_Window_Mode->setChecked(UISettings::values.single_window_mode.GetValue());
     ToggleWindowMode();
 
@@ -1059,6 +1116,110 @@ void GMainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
 }
 
 bool GApplicationEventFilter::eventFilter(QObject* object, QEvent* event) {
+#ifdef ENABLE_MM3D_PRESENTATION
+#ifndef ENABLE_MM3D_GAME_FOLDER
+    // F2 is normally Azahar's Load Amiibo shortcut. Reserve it only while
+    // the developer presentation overlay is available.
+    if(event->type()==QEvent::ShortcutOverride && MM3D::presentation_available.load() &&
+       static_cast<QKeyEvent*>(event)->key()==Qt::Key_F2 && !QApplication::activeModalWidget()) {
+        event->accept();return true;
+    }
+#endif
+    static QSet<int> editing_keys;
+    if (!MM3D::overlay_visible.load()) editing_keys.clear();
+    const bool keyboard_event = event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease;
+    const bool editor_focused = MM3D::text_input_active.load() && !QApplication::activeModalWidget();
+    if (keyboard_event && (static_cast<QKeyEvent*>(event)->key() == Qt::Key_F1
+#ifndef ENABLE_MM3D_GAME_FOLDER
+        || static_cast<QKeyEvent*>(event)->key() == Qt::Key_F2
+#endif
+        ))
+        return false;
+    if (MM3D::overlay_visible.load() && editor_focused &&
+        event->type() == QEvent::ShortcutOverride) {
+        event->accept(); // Prevent Space/C and application shortcuts while editing.
+        return true;
+    }
+    if (MM3D::overlay_visible.load() && keyboard_event &&
+        (editor_focused || (event->type() == QEvent::KeyRelease &&
+                           editing_keys.contains(static_cast<QKeyEvent*>(event)->key())))) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        const bool down = event->type() == QEvent::KeyPress;
+        if (!key->isAutoRepeat()) {
+            if (down) editing_keys.insert(key->key());
+            else editing_keys.remove(key->key());
+        }
+        ImGuiKey mapped = ImGuiKey_None;
+        switch (key->key()) {
+        case Qt::Key_Backspace: mapped = ImGuiKey_Backspace; break;
+        case Qt::Key_Delete: mapped = ImGuiKey_Delete; break;
+        case Qt::Key_Left: mapped = ImGuiKey_LeftArrow; break;
+        case Qt::Key_Right: mapped = ImGuiKey_RightArrow; break;
+        case Qt::Key_Home: mapped = ImGuiKey_Home; break;
+        case Qt::Key_End: mapped = ImGuiKey_End; break;
+        case Qt::Key_Return: case Qt::Key_Enter: mapped = ImGuiKey_Enter; break;
+        case Qt::Key_Escape: mapped = ImGuiKey_Escape; break;
+        case Qt::Key_Tab: mapped = ImGuiKey_Tab; break;
+        default:
+            if (key->key() >= Qt::Key_A && key->key() <= Qt::Key_Z)
+                mapped = ImGuiKey(ImGuiKey_A + key->key() - Qt::Key_A);
+            break;
+        }
+        MM3D::KeyInput(ImGuiMod_Shift, key->modifiers().testFlag(Qt::ShiftModifier));
+#ifdef Q_OS_MAC
+        MM3D::KeyInput(ImGuiMod_Super, key->modifiers().testFlag(Qt::ControlModifier));
+        MM3D::KeyInput(ImGuiMod_Ctrl, key->modifiers().testFlag(Qt::MetaModifier));
+#else
+        MM3D::KeyInput(ImGuiMod_Ctrl, key->modifiers().testFlag(Qt::ControlModifier));
+        MM3D::KeyInput(ImGuiMod_Super, key->modifiers().testFlag(Qt::MetaModifier));
+#endif
+        MM3D::KeyInput(ImGuiMod_Alt, key->modifiers().testFlag(Qt::AltModifier));
+        if (mapped != ImGuiKey_None && !key->isAutoRepeat()) MM3D::KeyInput(mapped, down);
+        if (down && !key->text().isEmpty() && key->text().at(0).isPrint() &&
+            !(key->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))) {
+            const auto text = key->text().toUtf8();
+            MM3D::TextInput(text.constData());
+        }
+        event->accept();
+        return true;
+    }
+    // Handle the saved fullscreen binding in both desktop and game-folder
+    // builds. Consume ShortcutOverride too, avoiding duplicate QAction dispatch.
+    if (MM3D::presentation_available.load() && !QApplication::activeModalWidget() &&
+        (keyboard_event || event->type() == QEvent::ShortcutOverride)) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        auto* widget = qobject_cast<QWidget*>(object);
+        auto* window = widget ? widget->window() : nullptr;
+        if (qobject_cast<GMainWindow*>(window) || qobject_cast<GRenderWindow*>(window)) {
+            for (const auto& shortcut : UISettings::values.shortcuts) {
+                if (shortcut.group != QStringLiteral("Main Window") ||
+                    shortcut.name != QStringLiteral("Fullscreen")) continue;
+                const auto sequence=QKeySequence::fromString(shortcut.shortcut.keyseq,QKeySequence::NativeText);
+                if (sequence.count()==1 && sequence[0]==key->keyCombination()) {
+                    if(event->type()==QEvent::KeyPress && !key->isAutoRepeat())
+                        MM3D::PlayerSettings::fullscreen.store(true);
+                    event->accept();return true;
+                }
+            }
+        }
+    }
+    // Reserve Escape for leaving the game window's fullscreen mode. Catch it
+    // before native window handling or a saved application shortcut can quit.
+    // Dialogs and active ImGui text editing retain their normal Escape behavior.
+    if (MM3D::presentation_available.load() && !QApplication::activeModalWidget() &&
+        (keyboard_event || event->type() == QEvent::ShortcutOverride)) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        auto* widget = qobject_cast<QWidget*>(object);
+        auto* window = widget ? widget->window() : nullptr;
+        if (key->key() == Qt::Key_Escape && key->modifiers() == Qt::NoModifier &&
+            (qobject_cast<GMainWindow*>(window) || qobject_cast<GRenderWindow*>(window))) {
+            if (event->type() == QEvent::KeyPress && !key->isAutoRepeat())
+                emit ExitFullscreen();
+            event->accept();
+            return true;
+        }
+    }
+#endif
     if (event->type() == QEvent::FileOpen) {
         emit FileOpen(static_cast<QFileOpenEvent*>(event));
         return true;
@@ -1071,6 +1232,7 @@ void GMainWindow::ConnectAppEvents() {
     QGuiApplication::instance()->installEventFilter(filter);
 
     connect(filter, &GApplicationEventFilter::FileOpen, this, &GMainWindow::OnFileOpen);
+    connect(filter, &GApplicationEventFilter::ExitFullscreen, this, &GMainWindow::ExitFullscreen);
 }
 
 void GMainWindow::ConnectWidgetEvents() {
@@ -1105,6 +1267,167 @@ void GMainWindow::ConnectWidgetEvents() {
             &GRenderWindow::OnEmulationStopping);
 
     connect(&status_bar_update_timer, &QTimer::timeout, this, &GMainWindow::UpdateStatusBar);
+#ifdef ENABLE_MM3D_PRESENTATION
+    auto* inspection_timer = new QTimer(this);
+    connect(inspection_timer, &QTimer::timeout, this, [this, controller_ticks=0u]() mutable {
+#ifdef ENABLE_MM3D_GAME_FOLDER
+        // Retry hotplug and saved automatic profiles; preserve custom bindings.
+        if(controller_ticks++%15==0 && !QApplication::activeModalWidget() &&
+           !Settings::values.use_artic_base_controller.GetValue()) {
+            std::array<std::string,Settings::NativeButton::NumButtons> buttons;
+            std::array<std::string,Settings::NativeAnalog::NumAnalogs> analogs;
+            for(unsigned i=0;i<buttons.size();++i)buttons[i]=InputCommon::GenerateKeyboardParam(QtConfig::default_buttons[i]);
+            for(unsigned i=0;i<analogs.size();++i) {
+                const auto& keys=QtConfig::default_analogs[i];
+                analogs[i]=InputCommon::GenerateAnalogParamFromKeys(keys[0],keys[1],keys[2],keys[3],keys[4],.5f);
+            }
+            using namespace MM3D::ControllerAutoConfig;
+            const auto& current=Settings::values.current_input_profile;
+            auto mapped=Select(current,InputCommon::GetConnectedControllers(),buttons,analogs,
+                InputCommon::GetControllerButtonBinds,InputCommon::GetControllerAnalogBinds);
+            if(mapped) {
+                int index=Settings::values.current_input_profile_index;
+                if(Managed(current,InputCommon::GetControllerButtonBinds,InputCommon::GetControllerAnalogBinds)&&
+                   index>=0&&index<int(Settings::values.input_profiles.size())) {
+                    Settings::values.input_profiles[index]=std::move(*mapped);
+                } else {
+                    // Retain the keyboard profile and all unrelated profiles.
+                    if(index>=0&&index<int(Settings::values.input_profiles.size()))Settings::SaveProfile(index);
+                    index=int(Settings::values.input_profiles.size());
+                    Settings::values.input_profiles.push_back(std::move(*mapped));
+                }
+                Settings::LoadProfile(index);system.ApplySettings();config->Save();
+                LOG_INFO(Frontend,"Automatically configured controller in profile {}",index);
+            }
+        }
+#else
+        (void)controller_ticks;
+#endif
+        using namespace MM3D::PlayerSettings;
+        ApplyPending(Settings::values, [&] { system.ApplySettings(); },
+                     [&] { config->Save(); });
+        if(MM3D::Translation::import_requested.exchange(false)) {
+            const auto folder=QFileDialog::getExistingDirectory(this,tr("Import translation: select romfs folder"));
+            if(!folder.isEmpty()) {
+                const auto error=MM3D::Translation::Import(folder.toStdString(),
+                    FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir)+"mm3d-local/");
+                if(error.empty())
+                    QMessageBox::information(this,tr("Translation imported"),
+                        tr("Restart the game to use the translation. Messages changed by enabled DekUI features use English fallback; other text stays translated. You can disable the pack under Controls."));
+                else QMessageBox::warning(this,tr("Translation import failed"),QString::fromStdString(error));
+            }
+            render_window->setFocus();
+        }
+        if(open_textures.exchange(false)) {
+            const auto path=QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::LoadDir))+
+                QStringLiteral("textures/0004000000125500");
+            if(!QDir().mkpath(path) || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+                QMessageBox::warning(this,tr("Texture folder"),
+                    tr("Could not open the texture folder. You can find it at:\n%1").arg(path));
+        }
+        if(open_cheats.exchange(false)) {
+            u64 title_id{};
+            if(system.IsPoweredOn() &&
+               system.GetAppLoader().ReadProgramId(title_id)==Loader::ResultStatus::Success && title_id) {
+                DekuiCheatsDialog dialog(system.CheatEngine(),title_id,this);
+                dialog.exec();
+                render_window->setFocus();
+            } else {
+                QMessageBox::information(this,tr("Cheats"),tr("Start the game before opening cheats."));
+            }
+        }
+        if(controls.exchange(false)) {
+            const auto old_profiles=Settings::values.input_profiles;
+            const auto old_touch_maps=Settings::values.touch_from_button_maps;
+            const int old_profile=Settings::values.current_input_profile_index;
+            QDialog dialog(this);dialog.setWindowTitle(tr("Dekui controls"));
+            auto* layout=new QVBoxLayout(&dialog);
+            auto* input=new ConfigureInput(system,&dialog);layout->addWidget(input);
+            auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+            layout->addWidget(buttons);
+            connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+            connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+            if(dialog.exec()==QDialog::Accepted){input->ApplyConfiguration();input->ApplyProfile();system.ApplySettings();config->Save();}
+            else {Settings::values.input_profiles=old_profiles;Settings::values.touch_from_button_maps=old_touch_maps;Settings::LoadProfile(old_profile);}
+            render_window->setFocus();
+        }
+        const bool texture_binding=textures_shortcut.exchange(false);
+        if(fullscreen_shortcut.exchange(false)||texture_binding) {
+            const QString group=QStringLiteral("Main Window"), action=texture_binding?QStringLiteral("Toggle Custom Textures"):QStringLiteral("Fullscreen");
+            const QKeySequence default_sequence=texture_binding?QKeySequence{}:DefaultFullscreenShortcut();
+            QDialog dialog(this);dialog.setWindowTitle(texture_binding?tr("Custom textures shortcut"):tr("Fullscreen shortcut"));
+            auto* layout=new QVBoxLayout(&dialog);
+            layout->addWidget(new QLabel(texture_binding?tr("Choose a shortcut to toggle custom textures. Leave empty for no shortcut."):tr("Press a key or key combination to toggle fullscreen."),&dialog));
+            auto* edit=new QKeySequenceEdit(hotkey_registry.GetKeySequence(group,action),&dialog);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+            edit->setMaximumSequenceLength(1);
+#endif
+            layout->addWidget(edit);
+            auto* message=new QLabel(&dialog);message->setWordWrap(true);layout->addWidget(message);
+            auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel|QDialogButtonBox::RestoreDefaults,&dialog);
+            buttons->button(QDialogButtonBox::RestoreDefaults)->setText(texture_binding?tr("Clear shortcut"):tr("Reset to %1").arg(default_sequence.toString(QKeySequence::NativeText)));
+            layout->addWidget(buttons);
+            connect(buttons->button(QDialogButtonBox::RestoreDefaults),&QPushButton::clicked,&dialog,[edit,default_sequence] {
+                edit->setKeySequence(default_sequence);
+            });
+            connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+            connect(buttons,&QDialogButtonBox::accepted,&dialog,[&,edit,message] {
+                const auto sequence=edit->keySequence();
+                if(texture_binding&&sequence.isEmpty()) {
+                    hotkey_registry.SetKeySequence(group,action,{});
+                    hotkey_registry.SaveHotkeys();config->Save();dialog.accept();return;
+                }
+                if(sequence.count()!=1) {message->setText(tr("Choose one key or key combination."));return;}
+                const auto key=sequence[0].key();
+                if(key==Qt::Key_F1||key==Qt::Key_F2||key==Qt::Key_Escape) {
+                    message->setText(tr("F1, F2 and Escape are reserved. Choose another key."));return;
+                }
+                for(const auto& other:UISettings::values.shortcuts) {
+                    if(other.group==group&&other.name==action)continue;
+                    const auto used=QKeySequence::fromString(other.shortcut.keyseq,QKeySequence::NativeText);
+                    if(!used.isEmpty() && (sequence.matches(used)!=QKeySequence::NoMatch || used.matches(sequence)!=QKeySequence::NoMatch)) {
+                        message->setText(tr("That shortcut is already assigned to %1.").arg(other.name));return;
+                    }
+                }
+                const auto bound=[key](const Common::ParamPackage& p) {
+                    return p.Get("engine", "")=="keyboard" && p.Get("code",0)==int(key);
+                };
+                bool gameplay_key=false;
+                for(const auto& b:Settings::values.current_input_profile.buttons)
+                    gameplay_key|=bound(Common::ParamPackage(b));
+                for(const auto& a:Settings::values.current_input_profile.analogs) {
+                    const Common::ParamPackage analog(a);
+                    if(analog.Get("engine", "")!="analog_from_button")continue;
+                    for(const auto* direction:{"up","down","left","right","modifier"})
+                        gameplay_key|=bound(Common::ParamPackage(analog.Get(direction,"")));
+                }
+                if(gameplay_key && sequence[0].keyboardModifiers()==Qt::NoModifier) {message->setText(tr("That key is assigned to a game control. Choose another key."));return;}
+                hotkey_registry.SetKeySequence(group,action,sequence);
+                hotkey_registry.SaveHotkeys();config->Save();dialog.accept();
+            });
+            edit->setFocus();dialog.exec();render_window->setFocus();
+        }
+        if(fullscreen.exchange(false)) {ui->action_Fullscreen->setChecked(!ui->action_Fullscreen->isChecked());ToggleFullscreen();}
+        if(about.exchange(false)) {
+#ifdef ENABLE_MM3D_GAME_FOLDER
+            QDesktopServices::openUrl(QUrl::fromLocalFile(MM3D::GameFolder::Root()+QStringLiteral("/licenses")));
+#else
+            OnMenuAboutCitra();
+#endif
+        }
+        if(quit.exchange(false)) {
+            // The ImGui Quit button already confirmed this specific close.
+            const QScopedValueRollback<bool> confirmed{close_already_confirmed,true};
+            close();
+        }
+        if (MM3D::step_requested.exchange(false) && system.IsPoweredOn() &&
+            system.frame_limiter.IsFrameAdvancing()) {
+            for (unsigned i = 0; i < MM3D::inspection_step_count.load(); ++i)
+                system.frame_limiter.AdvanceFrame();
+        }
+    });
+    inspection_timer->start(16);
+#endif
 
     connect(this, &GMainWindow::UpdateProgress, this, &GMainWindow::OnUpdateProgress);
     connect(this, &GMainWindow::CIAInstallReport, this, &GMainWindow::OnCIAInstallReport);
@@ -1470,6 +1793,20 @@ bool GMainWindow::LoadROM(const QString& filename) {
 }
 
 void GMainWindow::BootGame(const QString& filename) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::PlayerSettings::startup_hint_requested.store(false);
+#endif
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    const auto expected=QFileInfo(MM3D::GameFolder::Rom()).canonicalFilePath();
+    if (expected.isEmpty() || QFileInfo(filename).canonicalFilePath()!=expected) {
+        QMessageBox::critical(this, tr("MM3D setup"), tr("Only the supported game in the Dekui folder can be opened in this build."));
+        return;
+    }
+    if (const auto error=MM3D::GameFolder::Validate(); !error.isEmpty()) {
+        QMessageBox::critical(this, tr("MM3D setup"), error);
+        return;
+    }
+#endif
     if (emu_thread) {
         ShutdownGame();
     }
@@ -1511,6 +1848,23 @@ void GMainWindow::BootGame(const QString& filename) {
     Loader::ResultStatus res =
         loader ? loader->ReadProgramId(title_id) : Loader::ResultStatus::Error;
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    // BootGame has already joined/shut down the previous emulation session.
+    // Reset before system.Load creates a renderer or reads its disk caches.
+    if (res == Loader::ResultStatus::Success) {
+        const auto reset = MM3D::ShaderCacheReset::ApplyPending(
+            QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir)) + QStringLiteral("mm3d-local/"),
+            QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::ShaderDir)), title_id, emu_thread != nullptr || system.IsPoweredOn());
+        if (!reset.error.isEmpty()) {
+            LOG_ERROR(Frontend, "Shader cache reset failed: {}", reset.error.toStdString());
+            QMessageBox::warning(this, tr("Shader cache reset"), reset.error +
+                tr("\n\nThe reset remains pending. The game will continue using any remaining cache files."));
+        } else if (reset.reset) {
+            LOG_INFO(Frontend, "Reset MM3D shader and pipeline caches before renderer startup");
+        }
+    }
+#endif
+
     if (Loader::ResultStatus::Success == res) {
         // Load per game settings
         const std::string name{is_artic ? "" : FileUtil::GetFilename(filename.toStdString())};
@@ -1533,6 +1887,19 @@ void GMainWindow::BootGame(const QString& filename) {
         system.SetDebugNextProcessFlag();
     }
 
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    Settings::values.resolution_factor.SetGlobal(true);
+    Settings::values.volume.SetGlobal(true);
+    Settings::values.use_vsync.SetGlobal(true);
+    Settings::values.use_disk_shader_cache.SetGlobal(true);
+    Settings::values.custom_textures.SetGlobal(true);
+    Settings::values.swap_screen.SetGlobal(true);
+    Settings::values.swap_screen=false;
+    Settings::values.layout_option.SetGlobal(true);
+    Settings::values.layout_option=Settings::LayoutOption::SingleScreen;
+    Settings::values.graphics_api.SetGlobal(true);
+    Settings::values.graphics_api=Settings::GraphicsAPI::Vulkan;
+#endif
     system.ApplySettings();
 
     Settings::LogSettings();
@@ -2277,6 +2644,12 @@ void GMainWindow::OnGameListAddDirectory() {
 }
 
 void GMainWindow::OnGameListShowList(bool show) {
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    // Async game-list population must never reveal the emulator launcher.
+    game_list->hide();
+    game_list_placeholder->hide();
+    return;
+#endif
     if (emulation_running && ui->action_Single_Window_Mode->isChecked())
         return;
     game_list->setVisible(show);
@@ -2684,6 +3057,18 @@ void GMainWindow::OnLoadComplete() {
     UpdateSecondaryWindowVisibility();
 }
 
+void GMainWindow::ExitFullscreen() {
+    if (!emulation_running) return;
+    if (secondary_window->isActiveWindow()) {
+        if (secondary_window->isFullScreen()) secondary_window->showNormal();
+        return;
+    }
+    if (ui->action_Fullscreen->isChecked() || isFullScreen() || render_window->isFullScreen()) {
+        ui->action_Fullscreen->setChecked(false);
+        HideFullscreen();
+    }
+}
+
 void GMainWindow::ToggleFullscreen() {
     if (!emulation_running) {
         return;
@@ -2742,7 +3127,9 @@ void GMainWindow::ShowFullscreen() {
 void GMainWindow::HideFullscreen() {
     if (ui->action_Single_Window_Mode->isChecked()) {
         statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+#ifndef ENABLE_MM3D_GAME_FOLDER
         ui->menubar->show();
+#endif
 #ifdef NEEDS_ROUND_CORNERS_FIX
         WindowCornerManager::instance().blockRoundedCorners(this, false);
 #endif
@@ -4021,7 +4408,7 @@ void GMainWindow::OnMenuAboutCitra() {
 }
 
 bool GMainWindow::ConfirmClose() {
-    if (!emu_thread || !UISettings::values.confirm_before_closing) {
+    if (close_already_confirmed || !emu_thread || !UISettings::values.confirm_before_closing) {
         return true;
     }
 
@@ -4340,6 +4727,11 @@ void GMainWindow::OnSwitchDiskResources(VideoCore::LoadCallbackStage stage, std:
 }
 
 void GMainWindow::UpdateWindowTitle() {
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    setWindowTitle(QStringLiteral("Dekui"));
+    if(render_window)render_window->setWindowTitle(QStringLiteral("Dekui"));
+    return;
+#endif
     const QString full_name = QString::fromUtf8(Common::g_build_fullname);
 
     if (game_title.isEmpty()) {
@@ -4514,7 +4906,12 @@ int LaunchQtFrontend(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName(QStringLiteral("Azahar Developers"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("azahar_emu.org"));
     QCoreApplication::setApplicationName(QStringLiteral("Azahar"));
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    QCoreApplication::setApplicationName(QStringLiteral("Dekui"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.tgacquin.dekui"));
+#else
     QGuiApplication::setDesktopFileName(QStringLiteral("org.azahar_emu.Azahar"));
+#endif
 
     auto rounding_policy = GetHighDpiRoundingPolicy();
     QApplication::setHighDpiScaleFactorRoundingPolicy(rounding_policy);
@@ -4532,6 +4929,27 @@ int LaunchQtFrontend(int argc, char* argv[]) {
 #endif
 
     QApplication app(argc, argv);
+    // Allow release-package loader checks without a ROM, setup or user data.
+    if (app.arguments().contains(QStringLiteral("--version")) ||
+        app.arguments().contains(QStringLiteral("-v"))) {
+        std::cout << "Azahar " << Common::g_build_fullname << std::endl;
+        return 0;
+    }
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    if (MM3D::GameFolder::Rom().isEmpty()) {
+        QMessageBox::information(nullptr, QStringLiteral("Game required"), MM3D::GameFolder::MissingGameMessage());
+        return 1;
+    }
+    if (const auto error=MM3D::GameFolder::Prepare(); !error.isEmpty()) {
+        QMessageBox::critical(nullptr, QStringLiteral("Dekui setup"), error);
+        return 1;
+    }
+    if (const auto error=MM3D::GameFolder::Validate(); !error.isEmpty()) {
+        QMessageBox::critical(nullptr, QStringLiteral("Dekui setup"), error);
+        return 1;
+    }
+    FileUtil::SetUserPath(MM3D::GameFolder::User().toStdString());
+#endif
 
     // Required when using .qrc resources from within a static library.
     // See https://doc.qt.io/qt-5/resources.html#using-resources-in-a-library

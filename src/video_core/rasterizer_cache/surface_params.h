@@ -41,6 +41,9 @@ public:
     /// Returns the outer rectangle containing interval
     SurfaceParams FromInterval(SurfaceInterval interval) const;
 
+    /// Selects dirty bytes to download, coalescing small tiled depth reads by tile.
+    SurfaceInterval GetFlushInterval(SurfaceInterval request, SurfaceInterval dirty) const;
+
     /// Returns the address interval referenced by unscaled_rect
     SurfaceInterval GetSubRectInterval(Common::Rectangle<u32> unscaled_rect, u32 level = 0) const;
 

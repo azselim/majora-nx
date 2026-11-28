@@ -77,6 +77,11 @@ private:
     std::unique_ptr<DynarmicUserCallbacks> cb;
     std::unique_ptr<Dynarmic::A32::Jit> MakeJit();
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    void UpdateCameraTraceMode();
+    bool camera_tracing = false;
+    std::map<std::shared_ptr<Memory::PageTable>, std::unique_ptr<Dynarmic::A32::Jit>> camera_other_jits;
+#endif
     u32 fpexc = 0;
     CP15State cp15_state;
     Core::DynarmicExclusiveMonitor& exclusive_monitor;

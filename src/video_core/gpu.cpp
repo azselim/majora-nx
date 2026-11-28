@@ -448,7 +448,9 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
 
     if (screen_id == 0) {
         MicroProfileFlip();
-        impl->system.perf_stats->EndGameFrame();
+        impl->rasterizer->EndGuestFrame();
+        impl->system.perf_stats->EndGameFrame(
+            impl->system.CoreTiming().GetGlobalTimeUs().count());
         CountGuestFrame();
     } else {
         // A bottom-screen-only swap is still something new to present, but it is not a game frame.
@@ -971,6 +973,11 @@ bool GPU::ShouldUseAsync() const {
 // virtual setting reads plus a movie and debugger query on every guest store to a cached page.
 void GPU::RefreshAsyncMode() {
     bool async = impl->async_gpu_enabled && impl->gpu_thread && impl->renderer;
+#ifdef ENABLE_MM3D_PRESENTATION
+    // The MM3D CPU hooks read rasterizer state directly and expect it to be in step with guest
+    // execution, which only holds when PICA commands are processed on the emulation thread.
+    async = false;
+#endif
     if (async && (Settings::values.deterministic_async_operations.GetValue() ||
                   Settings::values.use_gdbstub.GetValue() ||
                   impl->system.Movie().GetPlayMode() != Core::Movie::PlayMode::None ||

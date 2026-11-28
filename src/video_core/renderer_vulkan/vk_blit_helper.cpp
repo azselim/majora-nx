@@ -524,7 +524,10 @@ bool BlitHelper::DepthToBuffer(Surface& source, vk::Buffer buffer,
     scheduler.Record([this, descriptor_set, copy, src_image = source.Image(),
                       extent = source.RealExtent(false)](vk::CommandBuffer cmdbuf) {
         const vk::ImageMemoryBarrier pre_barrier = {
-            .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+            // The latest depth may come from a transfer clear/copy, and earlier
+            // readbacks or fragment sampling must finish before the transition.
+            .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite |
+                             vk::AccessFlagBits::eTransferWrite | vk::AccessFlagBits::eShaderRead,
             .dstAccessMask = vk::AccessFlagBits::eShaderRead,
             .oldLayout = vk::ImageLayout::eGeneral,
             .newLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
@@ -542,7 +545,9 @@ bool BlitHelper::DepthToBuffer(Surface& source, vk::Buffer buffer,
         const vk::ImageMemoryBarrier post_barrier = {
             .srcAccessMask = vk::AccessFlagBits::eShaderRead,
             .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite |
-                             vk::AccessFlagBits::eDepthStencilAttachmentRead,
+                             vk::AccessFlagBits::eDepthStencilAttachmentRead |
+                             vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eTransferRead |
+                             vk::AccessFlagBits::eTransferWrite,
             .oldLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
             .newLayout = vk::ImageLayout::eGeneral,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -557,7 +562,10 @@ bool BlitHelper::DepthToBuffer(Surface& source, vk::Buffer buffer,
             },
         };
         cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eEarlyFragmentTests |
-                                   vk::PipelineStageFlagBits::eLateFragmentTests,
+                                   vk::PipelineStageFlagBits::eLateFragmentTests |
+                                   vk::PipelineStageFlagBits::eTransfer |
+                                   vk::PipelineStageFlagBits::eFragmentShader |
+                                   vk::PipelineStageFlagBits::eComputeShader,
                                vk::PipelineStageFlagBits::eComputeShader,
                                vk::DependencyFlagBits::eByRegion, {}, {}, pre_barrier);
 
@@ -579,6 +587,7 @@ bool BlitHelper::DepthToBuffer(Surface& source, vk::Buffer buffer,
         cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
                                vk::PipelineStageFlagBits::eEarlyFragmentTests |
                                    vk::PipelineStageFlagBits::eLateFragmentTests |
+                                   vk::PipelineStageFlagBits::eFragmentShader |
                                    vk::PipelineStageFlagBits::eTransfer,
                                vk::DependencyFlagBits::eByRegion, {}, {}, post_barrier);
     });

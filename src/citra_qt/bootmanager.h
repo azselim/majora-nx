@@ -184,6 +184,9 @@ signals:
     void MouseActivity();
 
 private:
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    u32 settings_touch_x{},settings_touch_y{};
+#endif
     void TouchBeginEvent(const QTouchEvent* event);
     void TouchUpdateEvent(const QTouchEvent* event);
     void TouchEndEvent();

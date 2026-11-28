@@ -202,6 +202,8 @@ private:
 
     void UpdateSaveStates();
 
+    bool close_already_confirmed = false;
+
     /**
      * If the emulation is running,
      * asks the user if he really want to close the emulator
@@ -271,6 +273,7 @@ private slots:
     void OnDisplayTitleBars(bool);
     void InitializeHotkeys();
     void ToggleFullscreen();
+    void ExitFullscreen();
     void ToggleSecondaryFullscreen();
     void ChangeScreenLayout();
     void ChangeSmallScreenPosition();
@@ -480,6 +483,7 @@ class GApplicationEventFilter : public QObject {
 
 signals:
     void FileOpen(const QFileOpenEvent* event);
+    void ExitFullscreen();
 
 protected:
     bool eventFilter(QObject* object, QEvent* event) override;

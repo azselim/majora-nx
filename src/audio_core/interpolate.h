@@ -15,7 +15,8 @@ namespace AudioCore::AudioInterp {
 using StereoBuffer16 = std::deque<std::array<s16, 2>>;
 
 struct State {
-    /// Two historical samples.
+    /// Historical samples (polyphase needs three, other modes need two).
+    std::array<s16, 2> xn3 = {}; ///< x[n-3]
     std::array<s16, 2> xn1 = {}; ///< x[n-1]
     std::array<s16, 2> xn2 = {}; ///< x[n-2]
     /// Current fractional position.
@@ -45,5 +46,9 @@ void None(State& state, StereoBuffer16& input, float rate, StereoFrame16& output
  */
 void Linear(State& state, StereoBuffer16& input, float rate, StereoFrame16& output,
             std::size_t& outputi);
+
+/// DSP four-tap, 128-phase interpolation with a three-sample history.
+void Polyphase(State& state, StereoBuffer16& input, float rate, StereoFrame16& output,
+               std::size_t& outputi);
 
 } // namespace AudioCore::AudioInterp

@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <memory>
+#include <QElapsedTimer>
 #include <QWidget>
 
 namespace Loader {
@@ -22,6 +23,8 @@ enum class LoadCallbackStage;
 
 class QGraphicsOpacityEffect;
 class QPropertyAnimation;
+class QTimer;
+class SpinnerOverlay;
 
 class LoadingScreen : public QWidget {
     Q_OBJECT
@@ -67,6 +70,10 @@ private:
 
     QGraphicsOpacityEffect* opacity_effect = nullptr;
     std::unique_ptr<QPropertyAnimation> fadeout_animation;
+    QTimer* spinner_timer = nullptr;
+    SpinnerOverlay* spinner_overlay = nullptr;
+    QElapsedTimer spinner_clock;
+    bool spinner_active = false;
 
     // Variables used to keep track of the current ETA.
     // If the rolling_average * shaders_remaining > eta_break_point then we want to display the eta.

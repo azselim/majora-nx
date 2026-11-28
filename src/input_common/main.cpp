@@ -200,12 +200,15 @@ std::string GenerateAnalogParamFromKeys(int key_up, int key_down, int key_left, 
     return circle_pad_param.Serialize();
 }
 
+std::vector<Common::ParamPackage> GetConnectedControllers() {
+    return sdl ? sdl->ConnectedControllers() : std::vector<Common::ParamPackage>{};
+}
+
 Common::ParamPackage GetControllerButtonBinds(const Common::ParamPackage& params, int button) {
     const auto native_button{static_cast<Settings::NativeButton::Values>(button)};
     const auto engine{params.Get("engine", "")};
     if (engine == "sdl") {
-        return dynamic_cast<SDL::SDLState*>(sdl.get())->GetSDLControllerButtonBind(params,
-                                                                                   native_button);
+        return SDL::SDLState::GetSDLControllerButtonBind(params, native_button);
     }
 #ifdef ENABLE_GCADAPTER
     if (engine == "gcpad") {

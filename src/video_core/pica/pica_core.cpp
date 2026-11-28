@@ -14,6 +14,15 @@
 #include "video_core/pica/vertex_loader.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/shader/shader.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/trace.h"
+#include "mm3d/diagnostics.h"
+#include "mm3d/camera_midpoint.h"
+#include "mm3d/cpu_interpolation.h"
+#include "mm3d/cpu_interpolation_capture.h"
+#include "mm3d/gpu_interpolation_inputs.h"
+#include "mm3d/link_pose_capture.h"
+#endif
 
 namespace Pica {
 
@@ -342,14 +351,26 @@ static constexpr std::array<u32, 16> ExpandBitsToBytes = {
         const CommandHeader header{cmd_list.head[cmd_list.current_index++]};
 
         // Write to the requested PICA register.
+#ifdef ENABLE_MM3D_PRESENTATION
+        camera_upload_source_valid = MM3D::CameraCapture::UploadsActive();
+        camera_upload_list_address = cmd_list.addr;
+        camera_upload_word_address = cmd_list.addr + (cmd_list.current_index - 2) * sizeof(u32);
+#endif
         WriteInternalReg(header.cmd_id, value, header.parameter_mask, stop_requested);
+#ifdef ENABLE_MM3D_PRESENTATION
+        camera_upload_source_valid = false;
+#endif
 
         // Write any extra paramters as well.
         const u32 count = header.extra_data_length;
         if (count == 0)
             continue;
 
-        if (debug_context) [[unlikely]] {
+        if (debug_context
+#ifdef ENABLE_MM3D_PRESENTATION
+            || MM3D::CameraCapture::UploadsActive()
+#endif
+        ) [[unlikely]] {
             // Fallback to per word register writes if debugging is
             // enabled.
             for (u32 i = 0; i < count; ++i) {
@@ -358,7 +379,15 @@ static constexpr std::array<u32, 16> ExpandBitsToBytes = {
                 }
                 const u32 cmd = header.cmd_id + (header.group_commands ? i + 1 : 0);
                 const u32 extra_value = cmd_list.head[cmd_list.current_index++];
+#ifdef ENABLE_MM3D_PRESENTATION
+                camera_upload_source_valid = MM3D::CameraCapture::UploadsActive();
+                camera_upload_list_address = cmd_list.addr;
+                camera_upload_word_address = cmd_list.addr + (cmd_list.current_index - 1) * sizeof(u32);
+#endif
                 WriteInternalReg(cmd, extra_value, header.parameter_mask, stop_requested);
+#ifdef ENABLE_MM3D_PRESENTATION
+                camera_upload_source_valid = false;
+#endif
             }
         } else {
             // Handle commands with extra length.
@@ -736,7 +765,23 @@ void PicaCore::HandleSpecialReg(u32 id, u32 value, bool& stop_requested) {
     case PICA_REG_INDEX(vs.uniform_setup.set_value[5]):
     case PICA_REG_INDEX(vs.uniform_setup.set_value[6]):
     case PICA_REG_INDEX(vs.uniform_setup.set_value[7]): {
+#ifdef ENABLE_MM3D_PRESENTATION
+        const unsigned upload_slot = regs.internal.vs.uniform_setup.index.Value();
+        const bool upload_float32 = regs.internal.vs.uniform_setup.IsFloat32();
+#endif
         const auto index = vs_setup.WriteUniformFloatReg(regs.internal.vs, value);
+#ifdef ENABLE_MM3D_PRESENTATION
+        if(camera_upload_source_valid && MM3D::CameraCapture::UploadsActive() && upload_slot < 4) {
+            std::array<float,4> decoded{};
+            if(index) {
+                const auto& v = vs_setup.uniforms.f[*index];
+                decoded = {v.x.ToFloat32(), v.y.ToFloat32(), v.z.ToFloat32(), v.w.ToFloat32()};
+            }
+            MM3D::CameraCapture::ObserveUpload(MM3D::guest_frames.load(), vs_setup.GetProgramCodeHash(),
+                camera_upload_list_address, camera_upload_word_address, upload_slot, upload_float32,
+                value, index.has_value(), decoded);
+        }
+#endif
         if (!regs.internal.pipeline.gs_unit_exclusive_configuration &&
             regs.internal.pipeline.use_gs == PipelineRegs::UseGS::No && index) {
             gs_setup.uniforms.f[index.value()] = vs_setup.uniforms.f[index.value()];
@@ -1016,6 +1061,9 @@ void PicaCore::SubmitImmediate(u32 value) {
 }
 
 void PicaCore::DrawImmediate() {
+#ifdef ENABLE_MM3D_PRESENTATION
+    cpu_vertex_replay.Begin(0, primitive_assembler.GetTopology());
+#endif
     // Compile the vertex shader.
     shader_engine->SetupBatch(vs_setup, regs.internal.vs.main_offset);
 
@@ -1055,13 +1103,20 @@ void PicaCore::DrawImmediate() {
 
 void PicaCore::DrawArrays(bool is_indexed) {
     MICROPROFILE_SCOPE(GPU_Drawing);
+#ifdef ENABLE_MM3D_PRESENTATION
+    const bool cpu_interpolation = MM3D::CameraMidpoint::enabled.load() &&
+        (MM3D::CpuInterpolation::Enabled() ||
+         MM3D::GpuInterpolation::NeedsShadedVertices(regs.internal, vs_setup,
+             MM3D::guest_frames.load(),MM3D::LinkPoseCapture::interpolation_generation.load()));
+    cpu_vertex_replay.Begin(0, primitive_assembler.GetTopology());
+#endif
 
     // Track vertex in the debug recorder.
     if (debug_context) {
         debug_context->OnEvent(DebugContext::Event::IncomingPrimitiveBatch, nullptr);
     }
 
-    const bool accelerate_draw = [this] {
+    const bool accelerate_draw = [&, this] {
         // Geometry shaders cannot be accelerated due to register preservation.
         if (regs.internal.pipeline.use_gs == PipelineRegs::UseGS::Yes) {
             return false;
@@ -1075,6 +1130,10 @@ void PicaCore::DrawArrays(bool is_indexed) {
         // games.
 
         bool accelerate_draw = Settings::values.use_hw_shader && primitive_assembler.IsEmpty();
+#ifdef ENABLE_MM3D_PRESENTATION
+        if (cpu_interpolation)
+            accelerate_draw = false;
+#endif
         const auto topology = primitive_assembler.GetTopology();
         if (topology == PipelineRegs::TriangleTopology::Shader ||
             topology == PipelineRegs::TriangleTopology::List) {
@@ -1095,10 +1154,30 @@ void PicaCore::DrawArrays(bool is_indexed) {
     }
 
     // We cannot accelerate the draw, so load and execute the vertex shader for each vertex.
+#ifdef ENABLE_MM3D_PRESENTATION
+    capture_cpu_vertices = cpu_interpolation && primitive_assembler.IsEmpty() &&
+        regs.internal.pipeline.use_gs == PipelineRegs::UseGS::No &&
+        regs.internal.pipeline.num_vertices <= 65536 &&
+        MM3D::CpuInterpolation::CaptureShader(vs_setup.GetProgramCodeHash(),
+            vs_setup.GetSwizzleDataHash(), regs.internal.pipeline.num_vertices,
+            vs_setup.uniforms.f[10].w.ToFloat32(), MM3D::guest_frames.load(),
+            MM3D::LinkPoseCapture::interpolation_generation.load(),
+            {vs_setup.uniforms.f[94].x.ToFloat32(),vs_setup.uniforms.f[94].y.ToFloat32(),
+             vs_setup.uniforms.f[94].z.ToFloat32(),vs_setup.uniforms.f[94].w.ToFloat32()},
+            {vs_setup.uniforms.f[95].x.ToFloat32(),vs_setup.uniforms.f[95].y.ToFloat32(),
+             vs_setup.uniforms.f[95].z.ToFloat32(),vs_setup.uniforms.f[95].w.ToFloat32()});
+    if (capture_cpu_vertices)
+        cpu_vertex_replay.Begin(regs.internal.pipeline.num_vertices, primitive_assembler.GetTopology());
+#endif
     LoadVertices(is_indexed);
 
     // Draw emitted triangles.
     rasterizer->DrawTriangles();
+
+#ifdef ENABLE_MM3D_PRESENTATION
+    cpu_vertex_replay.Begin(0, primitive_assembler.GetTopology());
+    capture_cpu_vertices = false;
+#endif
 
     if (debug_context) {
         debug_context->OnEvent(DebugContext::Event::FinishedPrimitiveBatch, nullptr);
@@ -1128,6 +1207,9 @@ void PicaCore::LoadVertices(bool is_indexed) {
     std::array<bool, VERTEX_CACHE_SIZE> vertex_cache_valid{};
     std::array<u16, VERTEX_CACHE_SIZE> vertex_cache_ids;
     std::array<AttributeBuffer, VERTEX_CACHE_SIZE> vertex_cache;
+#ifdef ENABLE_MM3D_PRESENTATION
+    std::array<u32, VERTEX_CACHE_SIZE> replay_cache_ids{};
+#endif
     u32 vertex_cache_pos = 0;
 
     // Compile the vertex shader for this batch.
@@ -1147,6 +1229,9 @@ void PicaCore::LoadVertices(bool is_indexed) {
                                : (index + pipeline.vertex_offset);
 
         bool vertex_cache_hit = false;
+#ifdef ENABLE_MM3D_PRESENTATION
+        u32 replay_input = 0;
+#endif
         if (is_indexed) {
             if (geometry_pipeline.NeedIndexInput()) {
                 geometry_pipeline.SubmitIndex(vertex);
@@ -1156,6 +1241,9 @@ void PicaCore::LoadVertices(bool is_indexed) {
             for (u32 i = 0; i < VERTEX_CACHE_SIZE; ++i) {
                 if (vertex_cache_valid[i] && vertex == vertex_cache_ids[i]) {
                     vs_output = vertex_cache[i];
+#ifdef ENABLE_MM3D_PRESENTATION
+                    replay_input = replay_cache_ids[i];
+#endif
                     vertex_cache_hit = true;
                     break;
                 }
@@ -1165,7 +1253,15 @@ void PicaCore::LoadVertices(bool is_indexed) {
         if (!vertex_cache_hit) {
             // Initialize data for the current vertex
             AttributeBuffer input;
+#ifdef ENABLE_MM3D_PRESENTATION
+            // The loader only writes used attributes. Snapshotting the whole
+            // buffer must not copy indeterminate components from unused ones.
+            if (capture_cpu_vertices) input = {};
+#endif
             loader.LoadVertex(base_address, index, vertex, input, input_default_attributes);
+#ifdef ENABLE_MM3D_PRESENTATION
+            if (capture_cpu_vertices) replay_input = cpu_vertex_replay.AddInput(input);
+#endif
 
             // Record vertex processing to the debugger.
             if (debug_context) {
@@ -1181,6 +1277,9 @@ void PicaCore::LoadVertices(bool is_indexed) {
             // Cache the vertex when doing indexed rendering.
             if (is_indexed) {
                 vertex_cache[vertex_cache_pos] = vs_output;
+#ifdef ENABLE_MM3D_PRESENTATION
+                replay_cache_ids[vertex_cache_pos] = replay_input;
+#endif
                 vertex_cache_valid[vertex_cache_pos] = true;
                 vertex_cache_ids[vertex_cache_pos] = vertex;
                 vertex_cache_pos = (vertex_cache_pos + 1) % VERTEX_CACHE_SIZE;
@@ -1188,6 +1287,9 @@ void PicaCore::LoadVertices(bool is_indexed) {
         }
 
         // Send to geometry pipeline
+#ifdef ENABLE_MM3D_PRESENTATION
+        if (capture_cpu_vertices) cpu_vertex_replay.AddVertex(replay_input);
+#endif
         geometry_pipeline.SubmitVertex(vs_output);
     }
 }

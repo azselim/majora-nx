@@ -71,6 +71,9 @@ static_assert(sizeof(FSUniformData) < 16384,
 struct VSUniformData {
     u32 enable_clip1;
     u32 flip_viewport;
+    // Occupies std140 padding before clip_coef; identity outside the Vulkan experiment.
+    float clip_scale_x = 1.f;
+    float clip_scale_y = 1.f;
     alignas(16) Common::Vec4f clip_coef;
 };
 static_assert(sizeof(VSUniformData) == 32,

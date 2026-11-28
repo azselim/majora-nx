@@ -370,7 +370,7 @@ vk::UniqueInstance CreateInstance(const Common::DynamicLibrary& library,
     if (!layers.empty()) {
         const auto layer_properties = vk::enumerateInstanceLayerProperties();
         if (layer_properties.empty()) {
-            LOG_WARNING(Render_Vulkan, "Instance layer properties list is empty");
+            LOG_INFO(Render_Vulkan, "No optional Vulkan layers installed; continuing without layers");
         }
 
         boost::container::erase_if(layers, [&](const char* layer) -> bool {

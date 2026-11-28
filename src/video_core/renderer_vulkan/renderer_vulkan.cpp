@@ -3,7 +3,13 @@
 // Refer to the license.txt file included.
 
 #include "common/alignment.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/interpolation_performance.h"
+#include "mm3d/effect_capture.h"
+#endif
 #include "common/assert.h"
+#include "common/file_util.h"
+#include <fstream>
 #include "common/logging/log.h"
 #include "common/memory_detect.h"
 #include "common/microprofile.h"
@@ -38,6 +44,14 @@
 #include <vector>
 
 #include <vk_mem_alloc.h>
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/prompt_layer.h"
+#include "mm3d/notebook.h"
+#include "mm3d/widescreen.h"
+#include "mm3d/screen_shrink.h"
+#include "mm3d/minimap.h"
+#include "mm3d/diagnostics.h"
+#endif
 #if defined(__APPLE__) && !defined(HAVE_LIBRETRO)
 #include "common/apple_utils.h"
 #endif
@@ -131,7 +145,7 @@ RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
     : RendererBase{system, window, secondary_window}, memory{system.Memory()}, pica{pica_},
       instance{window, Settings::values.physical_device.GetValue()}, scheduler{instance},
       renderpass_cache{instance, scheduler},
-      main_present_window{window, instance, scheduler, IsLowRefreshRate()},
+      main_present_window{window, instance, scheduler, IsLowRefreshRate(), true},
       vertex_buffer{instance, scheduler, vk::BufferUsageFlagBits::eVertexBuffer,
                     VERTEX_BUFFER_SIZE},
       overlay_vertex_buffer{instance, scheduler, vk::BufferUsageFlagBits::eVertexBuffer,
@@ -185,6 +199,10 @@ RendererVulkan::~RendererVulkan() {
     }
 
     device.destroyPipeline(cursor_pipeline);
+#ifdef ENABLE_MM3D_PRESENTATION
+    device.destroyPipeline(prompt_pipeline);
+    device.destroyPipeline(midpoint_pipeline);
+#endif
     device.destroyShaderModule(cursor_vertex_shader);
     device.destroyShaderModule(cursor_fragment_shader);
 
@@ -372,8 +390,110 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
                                  || Settings::values.use_frame_generation.GetValue()
 #endif
         ;
-    if (!skip_duplicates || Core::PerfStats::game_frames_updated) {
-        Frame* frame = window.GetRenderFrame();
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::InterpolationPerformance::Tick(MM3D::CameraMidpoint::enabled.load(),MM3D::CameraMidpoint::present_60.load());
+#endif
+
+    unsigned passes=1;
+#ifdef ENABLE_MM3D_PRESENTATION
+    const bool enabled=MM3D::CameraMidpoint::present_60.load() &&
+        MM3D::CameraMidpoint::enabled.load() && !secondaryWindowEnabled &&
+        layout.top_screen_enabled && layout.is_rotated &&
+        layout.render_3d_mode==Settings::StereoRenderOption::Off &&
+        !layout.additional_screen_enabled && Settings::values.use_vsync.GetValue();
+    midpoint_async_skip = enabled;
+    if(midpoint_present_generation!=MM3D::CameraMidpoint::generation.load()) {
+        midpoint_clock.Reset();
+        midpoint_present_generation=MM3D::CameraMidpoint::generation.load();
+    }
+    if(enabled) {
+        const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        using namespace MM3D::CameraMidpoint;
+        auto status=rasterizer.MidpointStatus(MM3D::guest_frames.load());
+        if(native_preview.load())status=PresentationStatus::Comparison;
+        const auto guest_us=MM3D::guest_frame_time_us.load();
+        const auto plan=midpoint_clock.Next(MM3D::guest_frames.load(),now,
+            status==PresentationStatus::Active,guest_us>=0 ?
+                std::optional<std::int64_t>{guest_us/1000} : std::nullopt);
+        MM3D::EffectCapture::ObservePresentation({MM3D::guest_frames.load(),
+            static_cast<unsigned>(status),static_cast<unsigned>(plan),true});
+        presentation_status=plan==Presentation::Skip || plan==Presentation::Pair ?
+            PresentationStatus::Active : status==PresentationStatus::Active ?
+            PresentationStatus::Cadence : status;
+        ++midpoint_status_counts[static_cast<unsigned>(presentation_status.load())];
+        if(plan==Presentation::Pair)++midpoint_status_pairs;
+        if(!midpoint_status_time)midpoint_status_time=now;
+        if(now-midpoint_status_time>=1000) {
+            if(MM3D::InputLatency::Active()) {
+            const auto count=[&](PresentationStatus value){return midpoint_status_counts[static_cast<unsigned>(value)];};
+            LOG_INFO(Render_Vulkan,
+                "Interpolation window {}ms: pairs={}, waiting_scene={}, frame_mismatch={}, camera_history={}, no_hud={}, unsupported_hud={}, cadence={}, active={}",
+                now-midpoint_status_time,midpoint_status_pairs,
+                count(PresentationStatus::WaitingScene),count(PresentationStatus::FrameMismatch),
+                count(PresentationStatus::NoMidpoint),count(PresentationStatus::NoHud),
+                count(PresentationStatus::UnsupportedHud),count(PresentationStatus::Cadence),
+                count(PresentationStatus::Active));
+            LOG_INFO(Render_Vulkan,
+                "Interpolation camera rejections: cpu_mismatch={}, lens_change={}, cut={}, gap_or_first={}",
+                camera_cpu_mismatch.exchange(0),camera_lens_change.exchange(0),
+                camera_cut.exchange(0),camera_gap.exchange(0));
+            }
+            midpoint_status_time=now;midpoint_status_pairs=0;midpoint_status_counts={};
+        }
+        if(plan==MM3D::CameraMidpoint::Presentation::Skip) {
+            screenRendered=true;
+            Core::PerfStats::game_frames_updated=false;
+            return;
+        }
+        if(plan==MM3D::CameraMidpoint::Presentation::Pair) {
+            passes=2;++MM3D::CameraMidpoint::presented_pairs;
+        }
+    } else {
+        MM3D::EffectCapture::ObservePresentation({MM3D::guest_frames.load(),
+            static_cast<unsigned>(MM3D::CameraMidpoint::PresentationStatus::Settings),0,false});
+        midpoint_clock.Reset();
+        midpoint_status_time=0;midpoint_status_pairs=0;midpoint_status_counts={};
+        MM3D::CameraMidpoint::presentation_status=MM3D::CameraMidpoint::present_60.load() ?
+            MM3D::CameraMidpoint::PresentationStatus::Settings :
+            MM3D::CameraMidpoint::PresentationStatus::Off;
+    }
+#endif
+#ifdef ENABLE_MM3D_PRESENTATION
+    const auto capture_at=MM3D::CameraMidpoint::capture_pair_at_us.load();
+    const bool capture_pair=passes==2 && capture_at && MM3D::InputLatency::Now()>=capture_at;
+    if(capture_pair)MM3D::CameraMidpoint::capture_pair_at_us=0;
+    const auto menu_capture_at=MM3D::CameraMidpoint::capture_menu_pair_at_us.load();
+    const auto capture_now=menu_capture_at?MM3D::InputLatency::Now():0;
+    const bool menu_capture_pair=passes==2 && menu_capture_at && capture_now>=menu_capture_at &&
+        capture_now<menu_capture_at+20000000 &&
+        MM3D::CameraMidpoint::capture_menu_motion_frame.load()+1==MM3D::guest_frames.load();
+    if(menu_capture_pair || (menu_capture_at && capture_now>=menu_capture_at+20000000))
+        MM3D::CameraMidpoint::capture_menu_pair_at_us=0;
+#endif
+    if (passes==2 || !skip_duplicates || Core::PerfStats::game_frames_updated) {
+        for(unsigned pass=0;pass<passes;++pass) {
+#ifdef ENABLE_MM3D_PRESENTATION
+        midpoint_presenting=passes==2 && pass==0;
+#endif
+#ifdef ENABLE_MM3D_PRESENTATION
+        MM3D::InterpolationPerformance::FrameScope frame_timing{
+            midpoint_presenting ? "midpoint" : "native"};
+#endif
+#ifdef ENABLE_MM3D_PRESENTATION
+        const auto input_timing=MM3D::InputLatency::BeginFrame();
+#endif
+        Frame* frame;
+        {
+#ifdef ENABLE_MM3D_PRESENTATION
+        MM3D::InterpolationPerformance::Scope timing{MM3D::InterpolationPerformance::Part::AcquireFrame};
+#endif
+        frame = window.GetRenderFrame();
+        }
+#ifdef ENABLE_MM3D_PRESENTATION
+        frame->input_timing=input_timing;
+        frame->interpolated_pair=passes==2;
+#endif
 
         Layout::FramebufferLayout compose_layout = layout;
 #ifdef ENABLE_LSFG
@@ -404,12 +524,37 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
         clear_color.float32[2] = Settings::values.bg_blue.GetValue();
         clear_color.float32[3] = 1.0f;
 
+        {
+#ifdef ENABLE_MM3D_PRESENTATION
+        MM3D::InterpolationPerformance::Scope timing{MM3D::InterpolationPerformance::Part::Compose};
+#endif
         DrawScreens(frame, compose_layout, layout, flipped);
+        }
+#ifdef ENABLE_MM3D_PRESENTATION
+        if(capture_pair)CaptureMidpointFrame(frame,FileUtil::GetUserPath(FileUtil::UserPath::LogDir)+
+            "frame-pair-"+std::to_string(capture_at)+(pass==0?"-midpoint.ppm":"-native.ppm"));
+        if(menu_capture_pair)CaptureMidpointFrame(frame,FileUtil::GetUserPath(FileUtil::UserPath::LogDir)+
+            "menu-pair-"+std::to_string(menu_capture_at)+(pass==0?"-midpoint.ppm":"-native.ppm"));
+#endif
+#ifdef ENABLE_MM3D_PRESENTATION
+        scheduler.SetPerformancePhase(static_cast<unsigned>(midpoint_presenting ?
+            MM3D::InterpolationPerformance::Part::MidpointPass :
+            MM3D::InterpolationPerformance::Part::NativePass));
+#endif
         scheduler.Flush(frame->render_ready);
+        {
+#ifdef ENABLE_MM3D_PRESENTATION
+        MM3D::InterpolationPerformance::Scope timing{MM3D::InterpolationPerformance::Part::Present};
+#endif
         window.Present(frame);
+        }
+#ifdef ENABLE_MM3D_PRESENTATION
+        midpoint_presenting=false;
+#endif
         if ((secondaryWindowEnabled && isSecondaryWindow) || (!secondaryWindowEnabled)) {
             Core::PerfStats::game_frames_updated = false;
             screenRendered = true;
+        }
         }
     }
 }
@@ -836,6 +981,28 @@ void RendererVulkan::BuildPipelines() {
             instance.GetDevice().createGraphicsPipeline({}, pipeline_info);
         ASSERT_MSG(result == vk::Result::eSuccess, "Unable to build present pipelines");
         present_pipelines[i] = pipeline;
+#ifdef ENABLE_MM3D_PRESENTATION
+        if (i == 0) {
+            // The replay layer already contains premultiplied RGB and coverage alpha.
+            auto attachment = colorblend_attachment;
+            attachment.srcColorBlendFactor = vk::BlendFactor::eOne;
+            attachment.dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha;
+            attachment.srcAlphaBlendFactor = vk::BlendFactor::eOne;
+            attachment.dstAlphaBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha;
+            auto blending = color_blending;
+            blending.pAttachments = &attachment;
+            auto info = pipeline_info;
+            info.pColorBlendState = &blending;
+            const auto [prompt_result, created] = instance.GetDevice().createGraphicsPipeline({}, info);
+            ASSERT_MSG(prompt_result == vk::Result::eSuccess, "Unable to build prompt composite pipeline");
+            prompt_pipeline = created;
+            // A scene's framebuffer alpha is not UI coverage. Copy RGB opaquely.
+            attachment.blendEnable = false;
+            const auto [midpoint_result, opaque] = instance.GetDevice().createGraphicsPipeline({}, info);
+            ASSERT_MSG(midpoint_result == vk::Result::eSuccess, "Unable to build midpoint composite pipeline");
+            midpoint_pipeline = opaque;
+        }
+#endif
     }
 
     // Build cursor pipeline (simple position-only, inverted color blending)
@@ -1232,7 +1399,7 @@ void RendererVulkan::ReloadPipeline(Settings::StereoRenderOption render_3d) {
 }
 
 void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, float h,
-                                      Layout::DisplayOrientation orientation) {
+                                      Layout::DisplayOrientation orientation, float opacity) {
     const ScreenInfo& screen_info = screen_infos[screen_id];
     const auto& texcoords = screen_info.texcoords;
 
@@ -1290,6 +1457,7 @@ void RendererVulkan::DrawSingleScreen(u32 screen_id, float x, float y, float w, 
                         1.0f / static_cast<f32>(screen_info.texture.height * scale_factor));
     draw_info.o_resolution = Common::MakeVec(h, w, 1.0f / h, 1.0f / w);
     draw_info.screen_id_l = screen_id;
+    draw_info.opacity = opacity;
 
     scheduler.Record([this, offset = offset, info = draw_info](vk::CommandBuffer cmdbuf) {
         const u32 first_vertex = static_cast<u32>(offset) / sizeof(ScreenRectVertex);
@@ -1382,6 +1550,41 @@ void RendererVulkan::ApplySecondLayerOpacity(float alpha) {
     });
 }
 
+#ifdef ENABLE_MM3D_PRESENTATION
+void RendererVulkan::DrawMidpointTop(const Common::Rectangle<u32>& top) {
+    const auto saved_coords=screen_infos[2].texcoords;
+    // HUD replay includes covers/bars in guest submission order. The separate
+    // fade target is only for the diagnostic inset, not paired presentation.
+    for(const auto id : {"@camera_midpoint","@camera_midpoint_hud"}) {
+        const auto found=rasterizer.PromptOverlays().find(id);
+        if(found==rasterizer.PromptOverlays().end() || !found->second->Visible())continue;
+        const auto& layer=*found->second;
+        const auto set=present_heap.Commit();
+        for(u32 i=0;i<3;++i)update_queue.AddImageSampler(set,0,i,layer.View(),present_samplers[0]);
+        const auto pipeline=std::string_view(id)=="@camera_midpoint"?midpoint_pipeline:prompt_pipeline;
+        scheduler.Record([this,set,pipeline](vk::CommandBuffer cmd) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,pipeline);
+            cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,*present_pipeline_layout,0,set,{});
+        });
+        screen_infos[2].texcoords={
+            float(layer.y+layer.viewport_height)/layer.Height(),float(layer.x)/layer.Width(),
+            float(layer.y)/layer.Height(),float(layer.x+layer.viewport_width)/layer.Width()};
+        DrawSingleScreen(2,top.left,top.top,top.GetWidth(),top.GetHeight(),
+                         Layout::DisplayOrientation::Landscape,1.f);
+    }
+    screen_infos[2].texcoords=saved_coords;
+    // Restore native screen bindings before bottom-screen/UI composition.
+    const auto set=present_heap.Commit();
+    const auto sampler=present_samplers[!Settings::values.filter_mode.GetValue()];
+    for(u32 i=0;i<screen_infos.size();++i)
+        update_queue.AddImageSampler(set,0,i,screen_infos[i].image_view,sampler);
+    scheduler.Record([this,set,index=current_pipeline](vk::CommandBuffer cmd) {
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,present_pipelines[index]);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,*present_pipeline_layout,0,set,{});
+    });
+}
+#endif
+
 void RendererVulkan::DrawTopScreen(const Layout::FramebufferLayout& layout,
                                    const Common::Rectangle<u32>& top_screen) {
     if (!layout.top_screen_enabled) {
@@ -1390,6 +1593,9 @@ void RendererVulkan::DrawTopScreen(const Layout::FramebufferLayout& layout,
     int leftside, rightside;
     leftside = Settings::values.swap_eyes_3d.GetValue() ? 1 : 0;
     rightside = Settings::values.swap_eyes_3d.GetValue() ? 0 : 1;
+#ifdef ENABLE_MM3D_PRESENTATION
+    if(midpoint_presenting) { DrawMidpointTop(top_screen);return; }
+#endif
     const float top_screen_left = static_cast<float>(top_screen.left);
     const float top_screen_top = static_cast<float>(top_screen.top);
     const float top_screen_width = static_cast<float>(top_screen.GetWidth());
@@ -1495,8 +1701,24 @@ void RendererVulkan::DrawBottomScreen(const Layout::FramebufferLayout& layout,
     }
 }
 
-void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& layout,
+void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& source_layout,
                                  const Layout::FramebufferLayout& overlay_layout, bool flipped) {
+    auto layout=source_layout;
+#ifdef ENABLE_MM3D_PRESENTATION
+    // Private replay attachments become shader inputs only at composition.
+    // This must precede PrepareDraw, outside the presentation render pass.
+    for(const auto& [id,layer]:rasterizer.PromptOverlays())
+        if(layer && layer->Visible())layer->PrepareForSampling();
+    const bool wide_supported=layout.top_screen_enabled && layout.is_rotated &&
+        layout.render_3d_mode==Settings::StereoRenderOption::Off;
+    MM3D::Widescreen::supported_layout.store(wide_supported);
+    if(MM3D::Widescreen::Active())
+        layout.top_screen=MM3D::Widescreen::FitTop(layout.top_screen,layout.bottom_screen,
+            layout.width,layout.bottom_screen_enabled);
+    if(wide_supported&&MM3D::ScreenShrink::native_normalized.load())
+        layout.top_screen=MM3D::ScreenShrink::Bounds(layout.top_screen,
+            MM3D::ScreenShrink::presentation_scale.load());
+#endif
     if (settings.bg_color_update_requested.exchange(false)) {
         clear_color.float32[0] = Settings::values.bg_red.GetValue();
         clear_color.float32[1] = Settings::values.bg_green.GetValue();
@@ -1553,6 +1775,137 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
         }
     }
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    const bool notebook_visible = MM3D::Profiles::NotebookDetectedThisFrame();
+    if (notebook_visible && MM3D::Notebook::detail_preview.load() && !MM3D::Notebook::transparent_copy.load() && layout.top_screen_enabled &&
+        layout.is_rotated && layout.render_3d_mode == Settings::StereoRenderOption::Off) {
+        // Sample the actual composed lower framebuffer. Existing screen texcoords
+        // handle the 3DS rotation/transfer; scissor selects the textbox region.
+        const float width = top_screen.GetWidth() * MM3D::Notebook::detail_scale.load();
+        const float pixels = width / 320.f;
+        const int source_top = std::clamp(MM3D::Notebook::detail_top.load(), 0, 239);
+        const int source_bottom = std::clamp(MM3D::Notebook::detail_bottom.load(), source_top+1, 240);
+        const float x = top_screen.left + top_screen.GetWidth() * MM3D::Notebook::detail_x.load();
+        const float y = top_screen.top + top_screen.GetHeight() * MM3D::Notebook::detail_y.load();
+        const s32 left = std::clamp<s32>(x, top_screen.left, std::min(top_screen.right,layout.width));
+        const s32 right = std::clamp<s32>(x + width, left, std::min(top_screen.right, layout.width));
+        const s32 top = std::clamp<s32>(y, top_screen.top, std::min(top_screen.bottom,layout.height));
+        const s32 bottom = std::clamp<s32>(y + (source_bottom-source_top)*pixels, top,
+                                          std::min(top_screen.bottom, layout.height));
+        if (right > left && bottom > top) {
+            const vk::Rect2D clip{{left,top},{u32(right-left),u32(bottom-top)}};
+            scheduler.Record([clip](vk::CommandBuffer cmd) { cmd.setScissor(0, clip); });
+            draw_info.layer = 0;
+            ApplySecondLayerOpacity(1.f);
+            DrawSingleScreen(2, x, y-source_top*pixels, width, 240.f*pixels,
+                             Layout::DisplayOrientation::Landscape);
+            scheduler.Record([layout](vk::CommandBuffer cmd) {
+                cmd.setScissor(0, vk::Rect2D{{0,0},{layout.width,layout.height}});
+            });
+        }
+    }
+    for (const auto& [id,layer] : rasterizer.PromptOverlays()) {
+    auto* prompt = layer.get();
+    if(id=="@camera_midpoint_hud")continue;
+    if(MM3D::CameraMidpoint::present_60.load() &&
+       (id=="@camera_midpoint" || id=="@camera_midpoint_fade"))continue;
+    const bool minimap=id=="@minimap";
+    const bool camera_fade=id=="@camera_midpoint_fade";
+    const auto scene=rasterizer.PromptOverlays().find("@camera_midpoint");
+    const bool camera_layer=id=="@camera_midpoint" || camera_fade;
+    const bool camera_visible=!camera_fade ||
+        (scene!=rasterizer.PromptOverlays().end() && scene->second->Visible());
+    const bool panel_copy = id == "@notebook_panel";
+    const bool layer_enabled = camera_layer ? MM3D::CameraMidpoint::enabled.load() && camera_visible : minimap ? MM3D::Minimap::LegacyCopy && MM3D::Minimap::enabled.load() && MM3D::Minimap::marker_seen : panel_copy ? notebook_visible && MM3D::Notebook::detail_preview.load() &&
+        MM3D::Notebook::transparent_copy.load() : MM3D::Profiles::Active(id) &&
+        (!prompt->profile.panel_copy || MM3D::Profiles::ContextDetectedThisFrame(prompt->profile.required_context));
+    if (prompt && prompt->Visible() && layer_enabled && layout.top_screen_enabled &&
+        layout.render_3d_mode == Settings::StereoRenderOption::Off && layout.is_rotated) {
+        const auto set = present_heap.Commit();
+        for (u32 i = 0; i < 3; ++i)
+            update_queue.AddImageSampler(set, 0, i, prompt->View(), present_samplers[0]);
+        const auto composite_pipeline = id=="@camera_midpoint" ? midpoint_pipeline : prompt_pipeline;
+        scheduler.Record([this, set, composite_pipeline](vk::CommandBuffer cmd) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, composite_pipeline);
+            cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, *present_pipeline_layout, 0, set, {});
+        });
+        const auto saved_coords = screen_infos[2].texcoords;
+        const float u0 = float(prompt->x) / prompt->Width();
+        const float u1 = float(prompt->x + prompt->viewport_width) / prompt->Width();
+        const float v0 = float(prompt->y) / prompt->Height();
+        const float v1 = float(prompt->y + prompt->viewport_height) / prompt->Height();
+        // Keep the source mapping intact. The optional crop is a destination scissor mask,
+        // so pixels outside it become invisible rather than being stretched.
+        auto profile = prompt->profile;
+        if (panel_copy) {
+            profile.crop = {0.f, MM3D::Notebook::detail_top.load()/240.f,
+                            1.f, MM3D::Notebook::detail_bottom.load()/240.f};
+            const float panel_width = top_screen.GetWidth()*MM3D::Notebook::detail_scale.load();
+            const float panel_height = panel_width*240.f/320.f;
+            profile.scale = panel_height/top_screen.GetHeight();
+            profile.x = MM3D::Notebook::detail_x.load() -
+                (top_screen.GetWidth()-panel_width)/(2.f*top_screen.GetWidth());
+            profile.y = MM3D::Notebook::detail_y.load() -
+                (top_screen.GetHeight()-panel_height)/(2.f*top_screen.GetHeight()) -
+                profile.crop[1]*panel_height/top_screen.GetHeight();
+        }
+        const float crop_dx = profile.panel_copy ? 1.f/(profile.source_top?400.f:320.f) : .01f;
+        const float crop_dy = profile.panel_copy ? 1.f/240.f : .01f;
+        const float cu0 = std::clamp(profile.crop[0], 0.f, 1.f-crop_dx);
+        const float cv0 = std::clamp(profile.crop[1], 0.f, 1.f-crop_dy);
+        const float cu1 = std::clamp(profile.crop[2], cu0 + crop_dx, 1.f);
+        const float cv1 = std::clamp(profile.crop[3], cv0 + crop_dy, 1.f);
+        screen_infos[2].texcoords = {v1, u0, v0, u1};
+        // Landscape composition maps source V to display X; reverse V for this pre-transfer layer.
+        // Preserve bottom-screen proportions, centered in the top-screen rectangle.
+        const float scale = std::clamp(profile.scale, .1f, 2.0f);
+        float height = top_screen.GetHeight() * scale;
+        const float captured_width = std::max(1, prompt->viewport_width);
+        const float captured_height = std::max(1, prompt->viewport_height);
+        // Top-screen captures are 400x240; bottom-screen captures are 320x240.
+        // Use the actual captured draw aspect so presentation profiles do not
+        // force every source through the bottom-screen geometry.
+        const float default_aspect = profile.source_top ? 400.f / 240.f : 320.f / 240.f;
+        const float source_aspect = captured_width > captured_height
+            ? captured_width / captured_height : default_aspect;
+        float width = height * source_aspect;
+        float x = top_screen.left + (top_screen.GetWidth() - width) / 2.f +
+                        top_screen.GetWidth() * profile.x;
+        float y = top_screen.top + (top_screen.GetHeight() - height) / 2.f +
+                        top_screen.GetHeight() * profile.y;
+        if(camera_layer) {
+            width=top_screen.GetWidth()*.42f;height=top_screen.GetHeight()*.42f;
+            x=top_screen.right-width-12.f;y=top_screen.top+12.f;
+        }
+        if (profile.panel_copy) {
+            width=top_screen.GetWidth()*std::clamp(profile.scale,.1f,1.f);
+            height=width/(profile.source_top ? 400.f/240.f : 320.f/240.f);
+            x=top_screen.left+top_screen.GetWidth()*profile.x-width*cu0;
+            y=top_screen.top+top_screen.GetHeight()*profile.y-height*cv0;
+        }
+        if(minimap) {
+            height=top_screen.GetHeight()*std::clamp(MM3D::Minimap::scale.load(),.2f,.6f);
+            width=height*(320.f/240.f);
+            const float margin=top_screen.GetHeight()*.025f;
+            x=top_screen.right-margin-width;
+            y=top_screen.bottom-margin-height;
+        }
+        const s32 left = std::clamp<s32>(x+width*cu0,top_screen.left,std::min(top_screen.right,layout.width));
+        const s32 right = std::clamp<s32>(x+width*cu1,left,std::min(top_screen.right,layout.width));
+        const s32 top = std::clamp<s32>(y+height*cv0,top_screen.top,std::min(top_screen.bottom,layout.height));
+        const s32 bottom = std::clamp<s32>(y+height*cv1,top,std::min(top_screen.bottom,layout.height));
+        const vk::Rect2D crop_scissor{{left,top},{u32(right-left),u32(bottom-top)}};
+        scheduler.Record([crop_scissor](vk::CommandBuffer cmd) { cmd.setScissor(0, crop_scissor); });
+        const float panel_opacity = camera_layer ? 1.f : minimap ? MM3D::Minimap::opacity.load() : MM3D::Profiles::FadeOpacity(profile);
+        DrawSingleScreen(2, x, y, width, height, Layout::DisplayOrientation::Landscape,
+                         panel_opacity);
+        scheduler.Record([layout](vk::CommandBuffer cmd) {
+            cmd.setScissor(0, vk::Rect2D{{0, 0}, {layout.width, layout.height}});
+        });
+        screen_infos[2].texcoords = saved_coords;
+    }
+    }
+#endif
     DrawCursor(layout);
 
 #ifdef ENABLE_LSFG
@@ -2221,6 +2574,9 @@ void RendererVulkan::RecordOverlay(OverlayDraw overlay) {
 void RendererVulkan::SwapBuffers() {
     system.perf_stats->StartSwap();
     screenRendered = false;
+#ifdef ENABLE_MM3D_PRESENTATION
+    midpoint_async_skip = false;
+#endif
 #ifndef ANDROID
     if (Settings::values.layout_option.GetValue() == Settings::LayoutOption::SeparateWindows) {
         ASSERT(secondary_window);
@@ -2270,7 +2626,18 @@ void RendererVulkan::SwapBuffers() {
     }
 #endif
     if (!screenRendered) {
-        scheduler.Finish();
+#ifdef ENABLE_MM3D_PRESENTATION
+        // Native fallback can skip a duplicate while the previous interpolated
+        // scene is still executing. Draining it here serializes emulation with
+        // that GPU work. Submit with bounded run-ahead instead. Actual resource
+        // reuse/readback/resize sites retain their own completion waits.
+        if (midpoint_async_skip) {
+            scheduler.FlushSkippedFrame();
+        } else
+#endif
+        {
+            scheduler.Finish();
+        }
     }
 
     system.perf_stats->EndSwap();
@@ -2289,6 +2656,122 @@ void RendererVulkan::RenderScreenshot() {
 
     settings.screenshot_complete_callback(false);
 }
+
+#ifdef ENABLE_MM3D_PRESENTATION
+void RendererVulkan::CaptureMidpointFrame(Frame* frame,const std::string& path) {
+    const u32 width=frame->width,height=frame->height;
+    const vk::BufferCreateInfo staging_buffer_info = {
+        .size = width * height * 4,
+        .usage = vk::BufferUsageFlagBits::eTransferDst,
+    };
+
+    const VmaAllocationCreateInfo alloc_create_info = {
+        .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                 VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+        .requiredFlags = 0,
+        .preferredFlags = 0,
+        .pool = VK_NULL_HANDLE,
+        .pUserData = nullptr,
+    };
+
+    VkBuffer unsafe_buffer{};
+    VmaAllocation allocation{};
+    VmaAllocationInfo alloc_info;
+    VkBufferCreateInfo unsafe_buffer_info = static_cast<VkBufferCreateInfo>(staging_buffer_info);
+
+    VkResult result = vmaCreateBuffer(instance.GetAllocator(), &unsafe_buffer_info,
+                                      &alloc_create_info, &unsafe_buffer, &allocation, &alloc_info);
+    if (result != VK_SUCCESS) [[unlikely]] {
+        LOG_CRITICAL(Render_Vulkan, "Failed allocating texture with error {}", result);
+        UNREACHABLE();
+    }
+
+    vk::Buffer staging_buffer{unsafe_buffer};
+
+    scheduler.Record(
+        [width, height, source_image = frame->image, staging_buffer](vk::CommandBuffer cmdbuf) {
+            const vk::ImageMemoryBarrier read_barrier = {
+                .srcAccessMask = vk::AccessFlagBits::eMemoryWrite,
+                .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+                .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+                .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = source_image,
+                .subresourceRange{
+                    .aspectMask = vk::ImageAspectFlagBits::eColor,
+                    .baseMipLevel = 0,
+                    .levelCount = VK_REMAINING_MIP_LEVELS,
+                    .baseArrayLayer = 0,
+                    .layerCount = VK_REMAINING_ARRAY_LAYERS,
+                },
+            };
+            const vk::ImageMemoryBarrier write_barrier = {
+                .srcAccessMask = vk::AccessFlagBits::eTransferRead,
+                .dstAccessMask = vk::AccessFlagBits::eMemoryWrite,
+                .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+                .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = source_image,
+                .subresourceRange{
+                    .aspectMask = vk::ImageAspectFlagBits::eColor,
+                    .baseMipLevel = 0,
+                    .levelCount = VK_REMAINING_MIP_LEVELS,
+                    .baseArrayLayer = 0,
+                    .layerCount = VK_REMAINING_ARRAY_LAYERS,
+                },
+            };
+            static constexpr vk::MemoryBarrier memory_write_barrier = {
+                .srcAccessMask = vk::AccessFlagBits::eMemoryWrite,
+                .dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
+            };
+
+            const vk::BufferImageCopy image_copy = {
+                .bufferOffset = 0,
+                .bufferRowLength = 0,
+                .bufferImageHeight = 0,
+                .imageSubresource =
+                    {
+                        .aspectMask = vk::ImageAspectFlagBits::eColor,
+                        .mipLevel = 0,
+                        .baseArrayLayer = 0,
+                        .layerCount = 1,
+                    },
+                .imageOffset = {0, 0, 0},
+                .imageExtent = {width, height, 1},
+            };
+
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+                                   vk::PipelineStageFlagBits::eTransfer,
+                                   vk::DependencyFlagBits::eByRegion, {}, {}, read_barrier);
+            cmdbuf.copyImageToBuffer(source_image, vk::ImageLayout::eTransferSrcOptimal,
+                                     staging_buffer, image_copy);
+            cmdbuf.pipelineBarrier(
+                vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eAllCommands,
+                vk::DependencyFlagBits::eByRegion, memory_write_barrier, {}, write_barrier);
+        });
+
+    // Ensure the copy is fully completed before saving the screenshot
+    scheduler.Finish();
+
+
+    vmaInvalidateAllocation(instance.GetAllocator(),allocation,0,VK_WHOLE_SIZE);
+    std::ofstream file(path,std::ios::binary);
+    file << "P6\n" << width << " " << height << "\n255\n";
+    const auto* pixels=static_cast<const u8*>(alloc_info.pMappedData);
+    const bool rgba=main_present_window.GetSurfaceFormat()==vk::Format::eR8G8B8A8Unorm ||
+        main_present_window.GetSurfaceFormat()==vk::Format::eR8G8B8A8Srgb;
+    for(size_t i=0;i<size_t(width)*height;++i) {
+        const char rgb[]{char(pixels[4*i+(rgba?0:2)]),char(pixels[4*i+1]),char(pixels[4*i+(rgba?2:0)])};
+        file.write(rgb,3);
+    }
+    file.close();
+    LOG_INFO(Render_Vulkan,"Rendered frame pair capture {}: {}",file?"saved":"failed",path);
+    vmaDestroyBuffer(instance.GetAllocator(),staging_buffer,allocation);
+}
+#endif
 
 void RendererVulkan::RenderScreenshotWithStagingCopy() {
     const vk::Device device = instance.GetDevice();

@@ -1278,6 +1278,15 @@ void RasterizerCache<T>::ClearAll(bool flush) {
 }
 
 template <class T>
+typename RasterizerCache<T>::Surface* RasterizerCache<T>::GetDirtySurface(PAddr addr, u32 size) {
+    if (!size || addr > 0xffffffffU - size) return nullptr;
+    const SurfaceInterval request{addr, addr + size};
+    const auto it = dirty_regions.find(request);
+    if (it == dirty_regions.end() || !it->second || (it->first & request) != request) return nullptr;
+    return &slot_surfaces[it->second];
+}
+
+template <class T>
 void RasterizerCache<T>::FlushRegion(PAddr addr, u32 size, SurfaceId flush_surface_id) {
     if (size == 0) [[unlikely]] {
         return;
@@ -1290,12 +1299,9 @@ void RasterizerCache<T>::FlushRegion(PAddr addr, u32 size, SurfaceId flush_surfa
         if (flush_surface_id && surface_id != flush_surface_id) {
             continue;
         }
-
-        // Small sizes imply that this most likely comes from the cpu, flush the entire region
-        // the point is to avoid thousands of small writes every frame if the cpu decides to
-        // access that region, anything higher than 8 you're guaranteed it comes from a service
-        const auto interval = size <= 8 ? region : region & flush_interval;
         Surface& surface = slot_surfaces[surface_id];
+
+        const auto interval = surface.GetFlushInterval(flush_interval, region);
         ASSERT_MSG(surface.IsRegionValid(interval), "Region owner has invalid regions");
 
         const DebugScope scope{runtime, Common::Vec4f{0.f, 0.f, 0.f, 1.f},

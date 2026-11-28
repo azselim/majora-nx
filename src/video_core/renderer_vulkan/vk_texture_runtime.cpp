@@ -1,3 +1,6 @@
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/interpolation_performance.h"
+#endif
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
@@ -299,6 +302,27 @@ TextureRuntime::TextureRuntime(const Instance& instance, Scheduler& scheduler,
       num_swapchain_images{num_swapchain_images_} {}
 
 TextureRuntime::~TextureRuntime() = default;
+
+#ifdef ENABLE_MM3D_PRESENTATION
+void TextureRuntime::QueueVisibilityDepth(Surface& surface, vk::Buffer buffer) {
+    const VideoCore::BufferTextureCopy copy{
+        .buffer_offset = 0, .buffer_size = surface.width * surface.height * 4,
+        .texture_rect = surface.GetRect(), .texture_level = 0,
+    };
+    blit_helper.DepthToBuffer(surface, buffer, copy);
+    scheduler.Record([buffer, size = copy.buffer_size](vk::CommandBuffer cmd) {
+        const vk::BufferMemoryBarrier barrier{
+            .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+            .dstAccessMask = vk::AccessFlagBits::eHostRead,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .buffer = buffer, .offset = 0, .size = size,
+        };
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost,
+                            {}, {}, barrier, {});
+    });
+}
+#endif
 
 VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {
     StreamBuffer& buffer = upload ? upload_buffer : download_buffer;
@@ -1037,6 +1061,14 @@ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
 
 void Surface::Download(const VideoCore::BufferTextureCopy& download,
                        const VideoCore::StagingData& staging) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::InterpolationPerformance::TraceDownload(addr,width,height,static_cast<unsigned>(pixel_format));
+#endif
+    // Only the native depth is read, and its layout is restored before replay.
+    // Unknown/aliasing replay writes and other formats use the original drain.
+    Scheduler::NativeReadbackScope readback{scheduler,
+        pixel_format == PixelFormat::D24S8 && download.texture_level == 0 &&
+        runtime.renderpass_cache.CanReadbackBeforeReplay(Image())};
     SCOPE_EXIT({
         scheduler.Finish();
         runtime.download_buffer.Commit(staging.size);
@@ -1119,6 +1151,19 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
                                    vk::DependencyFlagBits::eByRegion, memory_write_barrier, {},
                                    image_write_barrier);
         });
+}
+
+vk::ImageView Surface::NativeSampleView() {
+    if (current != Type::Scaled || IsCustom() || levels != 1 ||
+        Aspect() != vk::ImageAspectFlagBits::eColor || !traits.blit_support)
+        return ImageView();
+    runtime.renderpass_cache.EndRendering();
+    const VideoCore::TextureBlit blit{
+        .src_level = 0, .dst_level = 0,
+        .src_rect = GetScaledRect(), .dst_rect = GetRect(),
+    };
+    BlitScale(blit, false);
+    return ImageView(ViewType::Sample, Type::Base);
 }
 
 void Surface::ScaleUp(u32 new_scale) {

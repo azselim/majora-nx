@@ -117,18 +117,28 @@ if (BUNDLE_TARGET_EXECUTE)
             set(extra_linuxdeploy_args --plugin qt)
         endif()
 
-        # Set up app icon
-        file(COPY_FILE "${source_path}/dist/azahar.svg" "${CMAKE_BINARY_DIR}/dist/org.azahar_emu.Azahar.svg")
+        # Use original Dekui artwork and launcher identity for game-folder builds.
+        if (MM3D_GAME_FOLDER)
+            set(app_icon "${source_path}/resources/mm3d/dekui.svg")
+            set(icon_name "io.github.tgacquin.dekui")
+            set(desktop_file "${source_path}/resources/mm3d/dekui.desktop")
+        else()
+            set(app_icon "${source_path}/dist/azahar.svg")
+            set(icon_name "org.azahar_emu.Azahar")
+            set(desktop_file "${source_path}/dist/${executable_name}.desktop")
+        endif()
+        file(COPY_FILE "${app_icon}" "${CMAKE_BINARY_DIR}/dist/${icon_name}.svg")
 
         message(STATUS "Creating AppDir for executable ${executable_path}")
         execute_process(COMMAND ${CMAKE_COMMAND} -E env
             ${extra_linuxdeploy_env}
+            "PATH=${LINUXDEPLOY_PATH}/squashfs-root/usr/bin:$ENV{PATH}"
             "${linuxdeploy_executable}"
             ${extra_linuxdeploy_args}
             --plugin checkrt
             --executable "${executable_path}"
-            --icon-file "${CMAKE_BINARY_DIR}/dist/org.azahar_emu.Azahar.svg"
-            --desktop-file "${source_path}/dist/${executable_name}.desktop"
+            --icon-file "${CMAKE_BINARY_DIR}/dist/${icon_name}.svg"
+            --desktop-file "${desktop_file}"
             --appdir "${appdir_path}"
             RESULT_VARIABLE linuxdeploy_appdir_result
             ERROR_VARIABLE linuxdeploy_appdir_error)
@@ -249,7 +259,14 @@ elseif (BUNDLE_TARGET_DOWNLOAD_LINUXDEPLOY)
                 endif()
             else()
                 message(STATUS "Copying ${executable_name}")
-                file(COPY "${executable_file}" DESTINATION "${base_dir}/squashfs-root/usr/bin/")
+                # The checkrt release is distributed with a .sh suffix, while
+                # linuxdeploy's plugin loader looks for linuxdeploy-plugin-checkrt.
+                get_filename_component(plugin_name "${executable_name}" NAME)
+                string(REGEX REPLACE "\\.sh$" "" plugin_name "${plugin_name}")
+                file(COPY_FILE "${executable_file}"
+                    "${base_dir}/squashfs-root/usr/bin/${plugin_name}")
+                file(CHMOD "${base_dir}/squashfs-root/usr/bin/${plugin_name}"
+                    PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
             endif()
         endif()
     endfunction()
@@ -347,6 +364,7 @@ else()
             "-DEXECUTABLE_PATH=${bundle_executable_path}"
             "-DBUNDLE_LIBRARY_PATHS=\"${bundle_library_paths}\""
             "-DBUNDLE_QT=${bundle_qt}"
+            "-DMM3D_GAME_FOLDER=${ENABLE_MM3D_GAME_FOLDER}"
             "-DIN_PLACE=${in_place}"
             "-DIS_MINGW=${MINGW}"
             "-DLINUXDEPLOY=${CMAKE_BINARY_DIR}/externals/linuxdeploy/squashfs-root/AppRun"

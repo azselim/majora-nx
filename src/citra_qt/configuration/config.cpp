@@ -9,8 +9,10 @@
 #include <QVariant>
 #include <QVector>
 #include "citra_qt/configuration/config.h"
+#include "citra_qt/fullscreen_shortcut.h"
 #include "citra_qt/setting_qkeys.h"
 #include "common/file_util.h"
+#include "common/param_package.h"
 #include "common/settings.h"
 #include "core/hle/service/service.h"
 #include "input_common/main.h"
@@ -32,6 +34,7 @@ const std::array<int, Settings::NativeButton::NumButtons> QtConfig::default_butt
     Qt::Key_A, Qt::Key_S, Qt::Key_Z, Qt::Key_X, Qt::Key_T, Qt::Key_G,
     Qt::Key_F, Qt::Key_H, Qt::Key_Q, Qt::Key_W, Qt::Key_M, Qt::Key_N,
     Qt::Key_O, Qt::Key_P, Qt::Key_1, Qt::Key_2, Qt::Key_B, Qt::Key_V,
+    Qt::Key_3, Qt::Key_4,
 };
 
 const std::array<std::array<int, 5>, Settings::NativeAnalog::NumAnalogs> QtConfig::default_analogs{{
@@ -62,7 +65,11 @@ const std::vector<UISettings::Shortcut> QtConfig::default_hotkeys{ {
      {QStringLiteral("Audio Volume Down"),        QStringLiteral("Main Window"), {QStringLiteral(""),       QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Audio Volume Up"),          QStringLiteral("Main Window"), {QStringLiteral(""),       QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Capture Screenshot"),       QStringLiteral("Main Window"), {QStringLiteral("Ctrl+P"), QStringLiteral(""), Qt::ApplicationShortcut}},
+#ifdef ENABLE_MM3D_PRESENTATION
+     {QStringLiteral("Continue/Pause Emulation"), QStringLiteral("Main Window"), {QStringLiteral("Space"),     QStringLiteral(""), Qt::ApplicationShortcut}},
+#else
      {QStringLiteral("Continue/Pause Emulation"), QStringLiteral("Main Window"), {QStringLiteral("F4"),     QStringLiteral(""), Qt::ApplicationShortcut}},
+#endif
      {QStringLiteral("Debug Pause"),              QStringLiteral("Main Window"), {QStringLiteral(""),       QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Debug Resume"),             QStringLiteral("Main Window"), {QStringLiteral(""),       QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Debug Step"),               QStringLiteral("Main Window"), {QStringLiteral(""),       QStringLiteral(""), Qt::ApplicationShortcut}},
@@ -72,7 +79,7 @@ const std::vector<UISettings::Shortcut> QtConfig::default_hotkeys{ {
      {QStringLiteral("Decrease Speed Limit"),     QStringLiteral("Main Window"), {QStringLiteral("-"),      QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Exit Azahar"),              QStringLiteral("Main Window"), {QStringLiteral("Ctrl+Q"), QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Exit Fullscreen"),          QStringLiteral("Main Window"), {QStringLiteral("Esc"),    QStringLiteral(""), Qt::ApplicationShortcut}},
-     {QStringLiteral("Fullscreen"),               QStringLiteral("Main Window"), {QStringLiteral("F11"),    QStringLiteral(""), Qt::ApplicationShortcut}},
+     {QStringLiteral("Fullscreen"),               QStringLiteral("Main Window"), {DefaultFullscreenShortcut().toString(QKeySequence::NativeText),    QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Increase 3D Factor"),       QStringLiteral("Main Window"), {QStringLiteral("Ctrl++"), QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Increase Speed Limit"),     QStringLiteral("Main Window"), {QStringLiteral("+"),      QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Load Amiibo"),              QStringLiteral("Main Window"), {QStringLiteral("F2"),     QStringLiteral(""), Qt::ApplicationShortcut}},
@@ -92,7 +99,7 @@ const std::vector<UISettings::Shortcut> QtConfig::default_hotkeys{ {
      {QStringLiteral("Stop Emulation"),           QStringLiteral("Main Window"), {QStringLiteral("F5"),     QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Swap Screens"),             QStringLiteral("Main Window"), {QStringLiteral("F9"),     QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Toggle 3D"),                QStringLiteral("Main Window"), {QStringLiteral("Ctrl+3"), QStringLiteral(""), Qt::ApplicationShortcut}},
-     {QStringLiteral("Toggle Custom Textures"),   QStringLiteral("Main Window"), {QStringLiteral("F7"),     QStringLiteral(""), Qt::ApplicationShortcut}},
+     {QStringLiteral("Toggle Custom Textures"),   QStringLiteral("Main Window"), {QStringLiteral(""),     QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Toggle Filter Bar"),        QStringLiteral("Main Window"), {QStringLiteral("Ctrl+F"), QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Toggle Frame Advancing"),   QStringLiteral("Main Window"), {QStringLiteral("Ctrl+A"), QStringLiteral(""), Qt::ApplicationShortcut}},
      {QStringLiteral("Toggle Per-Application Speed"),  QStringLiteral("Main Window"), {QStringLiteral("Ctrl+Z"), QStringLiteral(""), Qt::ApplicationShortcut}},
@@ -406,6 +413,21 @@ void QtConfig::ReadControlValues() {
                     .toStdString();
             if (profile.analogs[i].empty())
                 profile.analogs[i] = default_param;
+        }
+        // Older profiles have no auxiliary click keys. Derive just those two
+        // bindings from their SDL controller, retaining every explicit mapping.
+        // This mapping is pure and also works before the SDL backend starts.
+        for (int side = 0; side < 2; ++side) {
+            const int button = Settings::NativeButton::LeftStickClick + side;
+            if (qt_config->contains(QString::fromUtf8(Settings::NativeButton::mapping[button])))
+                continue;
+            Common::ParamPackage controller(profile.analogs[side]);
+            if (controller.Get("engine", "") != "sdl" || controller.Get("api", "") != "controller")
+                controller = Common::ParamPackage(profile.buttons[Settings::NativeButton::A]);
+            if (controller.Get("engine", "") == "sdl" && controller.Get("api", "") == "controller") {
+                const auto binding = InputCommon::GetControllerButtonBinds(controller, button);
+                if (binding.Has("engine")) profile.buttons[button] = binding.Serialize();
+            }
         }
         profile.motion_device =
             ReadSetting(Settings::QKeys::motion_device,
@@ -856,7 +878,15 @@ void QtConfig::ReadUIValues() {
         ReadMultiplayerValues();
 
         ReadBasicSetting(UISettings::values.single_window_mode);
+#if defined(ENABLE_MM3D_PRESENTATION) || defined(ENABLE_MM3D_GAME_FOLDER)
+        // Preserve the saved mode, including old windowed values marked as the
+        // former default. Only a profile without this key starts fullscreen.
+        UISettings::values.fullscreen = qt_config->value(
+            QString::fromStdString(UISettings::values.fullscreen.GetLabel()),
+            UISettings::values.fullscreen.GetDefault()).toBool();
+#else
         ReadBasicSetting(UISettings::values.fullscreen);
+#endif
         ReadBasicSetting(UISettings::values.display_titlebar);
         ReadBasicSetting(UISettings::values.show_filter_bar);
         ReadBasicSetting(UISettings::values.show_status_bar);

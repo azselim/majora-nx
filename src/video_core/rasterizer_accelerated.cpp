@@ -86,9 +86,16 @@ static bool AreQuaternionsOpposite(Common::Vec4<f24> qa, Common::Vec4<f24> qb) {
 
 void RasterizerAccelerated::AddTriangle(const Pica::OutputVertex& v0, const Pica::OutputVertex& v1,
                                         const Pica::OutputVertex& v2) {
-    vertex_batch.emplace_back(v0, false);
-    vertex_batch.emplace_back(v1, AreQuaternionsOpposite(v0.quat, v1.quat));
-    vertex_batch.emplace_back(v2, AreQuaternionsOpposite(v0.quat, v2.quat));
+    AppendTriangle(vertex_batch, v0, v1, v2);
+}
+
+void RasterizerAccelerated::AppendTriangle(std::vector<HardwareVertex>& target,
+                                           const Pica::OutputVertex& v0,
+                                           const Pica::OutputVertex& v1,
+                                           const Pica::OutputVertex& v2) {
+    target.emplace_back(v0, false);
+    target.emplace_back(v1, AreQuaternionsOpposite(v0.quat, v1.quat));
+    target.emplace_back(v2, AreQuaternionsOpposite(v0.quat, v2.quat));
 }
 
 MICROPROFILE_DEFINE(Draw_IndexFlush, "Draw", "Index range flush", MP_RGB(200, 120, 60));

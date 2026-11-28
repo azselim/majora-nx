@@ -25,6 +25,15 @@ void HotkeyRegistry::SaveHotkeys() {
         }
     }
 }
+void HotkeyRegistry::SetKeySequence(const QString& group, const QString& action,
+                                   const QKeySequence& sequence) {
+    auto& hk = hotkey_groups[group][action];
+    hk.keyseq = sequence;
+    if (hk.action) hk.action->setShortcut(sequence);
+    for (const auto& [_, shortcut] : hk.shortcuts)
+        if (shortcut) shortcut->setKey(sequence);
+}
+
 void HotkeyRegistry::UpdateControllerHotkey(QString name, Hotkey& hk) {
     if (hk.controller_keyseq.isEmpty()) {
         buttonMonitor.removeButton(name);

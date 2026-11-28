@@ -9,6 +9,10 @@
 #include "core/file_sys/path_parser.h"
 #include "core/file_sys/savedata_archive.h"
 
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/classic_saving.h"
+#endif
+
 namespace FileSys {
 
 class SaveDataDelayGenerator : public DelayGenerator {
@@ -99,6 +103,9 @@ ResultVal<std::unique_ptr<FileBackend>> SaveDataArchive::OpenFile(const Path& pa
         return ResultFileNotFound;
     }
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::ClassicSaving::RegisterPath(full_path);
+#endif
     std::unique_ptr<DelayGenerator> delay_generator = std::make_unique<SaveDataDelayGenerator>();
     return std::make_unique<DiskFile>(std::move(file), mode, std::move(delay_generator));
 }

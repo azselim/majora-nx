@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 #include "core/frontend/input.h"
+#include "common/param_package.h"
 #include "input_common/main.h"
 
 union SDL_Event;
@@ -30,6 +31,7 @@ public:
     virtual ~State() = default;
 
     virtual Pollers GetPollers(Polling::DeviceType type) = 0;
+    virtual std::vector<Common::ParamPackage> ConnectedControllers() { return {}; }
 };
 
 class NullState : public State {

@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <cmath>
 #include <unordered_map>
 #include <QGraphicsOpacityEffect>
 #include <QImage>
@@ -13,6 +14,7 @@
 #include <QString>
 #include <QStyleOption>
 #include <QTime>
+#include <QTimer>
 #include <fmt/format.h>
 #include "citra_qt/loading_screen.h"
 #include "citra_qt/util/util.h"
@@ -79,11 +81,66 @@ const static std::unordered_map<VideoCore::LoadCallbackStage, const char*> progr
     {VideoCore::LoadCallbackStage::Complete, PROGRESSBAR_STYLE_COMPLETE},
 };
 
+// The loading UI is inside fade_parent, which is painted after LoadingScreen itself. Keep the
+// spinner in a small transparent child above that widget so the black loading background cannot
+// cover it.
+class SpinnerOverlay final : public QWidget {
+public:
+    explicit SpinnerOverlay(QWidget* parent) : QWidget(parent) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        hide();
+    }
+
+    void SetActive(bool active) {
+        if (active) {
+            show();
+            raise();
+        } else {
+            hide();
+        }
+    }
+
+    void SetAngle(qreal angle) {
+        spinner_angle = angle;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        if (!isVisible())
+            return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPen pen(QColor(QStringLiteral("#a855f7")));
+        pen.setWidth(3);
+        pen.setCapStyle(Qt::RoundCap);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawArc(QRect(7, 7, 18, 18), qRound(spinner_angle * 16), 250 * 16);
+    }
+
+private:
+    qreal spinner_angle = 0;
+};
+
 LoadingScreen::LoadingScreen(QWidget* parent)
     : QWidget(parent), ui(std::make_unique<Ui::LoadingScreen>()),
       previous_stage(VideoCore::LoadCallbackStage::Complete) {
     ui->setupUi(this);
     setMinimumSize(400, 240);
+
+    spinner_overlay = new SpinnerOverlay(this);
+
+    spinner_timer = new QTimer(this);
+    spinner_timer->setTimerType(Qt::PreciseTimer);
+    spinner_timer->setInterval(16);
+    connect(spinner_timer, &QTimer::timeout, this, [this] {
+        // Keep the original 600 degrees/second speed, independent of timer jitter.
+        const qreal angle = std::fmod(spinner_clock.nsecsElapsed() * 0.0000006, 360.0);
+        spinner_overlay->setGeometry(width() - 40, height() - 40, 32, 32);
+        spinner_overlay->SetAngle(angle);
+    });
 
     // Create a fade out effect to hide this loading screen widget.
     // When fading opacity, it will fade to the parent widgets background color, which is why we
@@ -112,6 +169,24 @@ LoadingScreen::LoadingScreen(QWidget* parent)
 LoadingScreen::~LoadingScreen() = default;
 
 void LoadingScreen::Prepare(Loader::AppLoader& loader) {
+    ui->icon->clear();
+    ui->icon->hide();
+    ui->title->clear();
+    ui->title->hide();
+    ui->stage->clear();
+    ui->stage->hide();
+    ui->value->clear();
+    ui->value->hide();
+    ui->progress_bar->hide();
+    spinner_active = true;
+    spinner_clock.start();
+    spinner_overlay->setGeometry(width() - 40, height() - 40, 32, 32);
+    spinner_overlay->SetAngle(0);
+    spinner_overlay->SetActive(true);
+    spinner_timer->start();
+    update();
+    return;
+#if 0
     std::vector<u8> buffer;
     // TODO when banner becomes supported, decode it and add it as a movie
 
@@ -131,14 +206,21 @@ void LoadingScreen::Prepare(Loader::AppLoader& loader) {
     ui->title->setText(tr("Now Loading\n%1").arg(QString::fromStdString(title)));
     eta_shown = false;
     OnLoadProgress(VideoCore::LoadCallbackStage::Prepare, 0, 0, "");
+#endif
 }
 
 void LoadingScreen::OnLoadComplete() {
+    spinner_active = false;
+    spinner_timer->stop();
+    spinner_overlay->SetActive(false);
+    update();
     fadeout_animation->start(QPropertyAnimation::KeepWhenStopped);
 }
 
 void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size_t value,
                                    std::size_t total, const std::string& object) {
+    return;
+#if 0
     using namespace std::chrono;
     const auto now = high_resolution_clock::now();
     // reset the timer if the stage changes
@@ -187,6 +269,7 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
     ui->value->setText(estimate);
     ui->progress_bar->setValue(static_cast<int>(value));
     previous_time = now;
+#endif
 }
 
 void LoadingScreen::paintEvent(QPaintEvent* event) {

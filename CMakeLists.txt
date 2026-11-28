@@ -162,7 +162,23 @@ option(ENABLE_SSE42 "Enable SSE4.2 optimizations on x86_64" ON)
 
 option(ENABLE_DEVELOPER_OPTIONS "Enable functionality targeted at emulator developers" OFF)
 
-option(ENABLE_BUILTIN_KEYBLOB "Enable the inclusion of the default crypto keys blob" ON)
+option(ENABLE_MM3D_GAME_FOLDER "Require verified game/mm3d.cci and isolated portable MM3D setup" OFF)
+option(ENABLE_MM3D_PRESENTATION "Build the dedicated MM3D Vulkan developer presentation slice" OFF)
+if (ENABLE_MM3D_PRESENTATION)
+    if ((NOT ENABLE_QT AND NOT ANDROID) OR NOT ENABLE_VULKAN OR ENABLE_LIBRETRO)
+        message(FATAL_ERROR "MM3D presentation requires Vulkan and a Qt or Android frontend (not libretro)")
+    endif()
+endif()
+
+if (ENABLE_MM3D_GAME_FOLDER)
+    if (ANDROID)
+        message(FATAL_ERROR "Desktop game-folder setup is not supported on Android; use Android storage/setup instead")
+    endif()
+    if (NOT ENABLE_MM3D_PRESENTATION)
+        message(FATAL_ERROR "Game-folder mode requires ENABLE_MM3D_PRESENTATION")
+    endif()
+    add_compile_definitions(ENABLE_MM3D_GAME_FOLDER)
+endif()
 
 # Compile options
 CMAKE_DEPENDENT_OPTION(COMPILE_WITH_DWARF "Add DWARF debugging information" ${IS_DEBUG_BUILD} "MINGW" OFF)
@@ -288,7 +304,7 @@ if (CITRA_USE_PRECOMPILED_HEADERS)
     endif()
 endif()
 
-if(NOT EXISTS ${PROJECT_SOURCE_DIR}/.git/hooks/pre-commit)
+if(IS_DIRECTORY ${PROJECT_SOURCE_DIR}/.git AND NOT EXISTS ${PROJECT_SOURCE_DIR}/.git/hooks/pre-commit)
     message(STATUS "Copying pre-commit hook")
     file(COPY hooks/pre-commit
         DESTINATION ${PROJECT_SOURCE_DIR}/.git/hooks)
@@ -444,6 +460,13 @@ endif()
 # Prefer the -pthread flag on Linux.
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
+
+if (ENABLE_MM3D_PRESENTATION AND ANDROID AND NOT ENABLE_QT)
+    # The Android frontend remains Kotlin/JNI. Presentation uses only Qt Core
+    # for JSON/files; do not download desktop Qt or require Qt Widgets/DBus.
+    # Qt6_DIR must point to an Android Qt SDK matching the selected ABI.
+    find_package(Qt6 REQUIRED COMPONENTS Core)
+endif()
 
 if (ENABLE_QT)
     if (NOT USE_SYSTEM_QT)
@@ -630,11 +653,19 @@ endif()
 
 # SDL2
 if (ENABLE_SDL2 AND USE_SYSTEM_SDL2)
-    find_package(SDL2 REQUIRED)
-    add_library(SDL2 INTERFACE)
-    target_link_libraries(SDL2 INTERFACE "${SDL2_LIBRARY}")
-    target_include_directories(SDL2 INTERFACE "${SDL2_INCLUDE_DIR}")
-    add_library(SDL2::SDL2 ALIAS SDL2)
+    if (WIN32)
+        # The legacy FindSDL2 module folds mingw32/SDL2main into SDL2_LIBRARY.
+        # That leaks an application entry point through audio/video libraries
+        # into Catch2 tests. SDL's config exposes the runtime and main separately;
+        # our executables already supply their own main (Qt or Catch2).
+        find_package(SDL2 CONFIG REQUIRED)
+    else()
+        find_package(SDL2 REQUIRED)
+        add_library(SDL2 INTERFACE)
+        target_link_libraries(SDL2 INTERFACE "${SDL2_LIBRARY}")
+        target_include_directories(SDL2 INTERFACE "${SDL2_INCLUDE_DIR}")
+        add_library(SDL2::SDL2 ALIAS SDL2)
+    endif()
 endif()
 
 if (ENABLE_LIBUSB AND USE_SYSTEM_LIBUSB)

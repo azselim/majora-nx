@@ -10,6 +10,11 @@
 #include "core/cheats/gateway_cheat.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "core/memory.h"
+#include "core/hle/kernel/process.h"
+#include "mm3d/simple_cheats.h"
+#endif
 
 namespace Cheats {
 
@@ -27,6 +32,9 @@ CheatEngine::~CheatEngine() {
 
 void CheatEngine::Connect(u32 process_id) {
     this->process_id = process_id;
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::SimpleCheats::Reset();
+#endif
     event = system.CoreTiming().RegisterEvent(
         "CheatCore::run_event",
         [this](u64 thread_id, s64 cycle_late) { RunCallback(thread_id, cycle_late); });
@@ -104,6 +112,16 @@ void CheatEngine::LoadCheatFile(u64 title_id) {
 }
 
 void CheatEngine::RunCallback([[maybe_unused]] std::uintptr_t user_data, s64 cycles_late) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    if(auto process=system.Kernel().GetProcessById(process_id)) {
+        struct Guest {
+            Memory::MemorySystem& memory; const Kernel::Process& process;
+            std::optional<u32> Read(u32 at){return memory.Read32OrNullopt(process,at);}
+            void Write(u32 at,u32 value){memory.Write32(process,at,value);}
+        } guest{system.Memory(),*process};
+        MM3D::SimpleCheats::Tick(guest,process->codeset&&process->codeset->program_id==0x0004000000125500ULL);
+    } else MM3D::SimpleCheats::Reset();
+#endif
     {
         std::shared_lock lock{cheats_list_mutex};
         for (const auto& cheat : cheats_list) {

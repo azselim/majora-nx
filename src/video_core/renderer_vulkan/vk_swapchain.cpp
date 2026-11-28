@@ -43,6 +43,10 @@ void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool lo
     }
 
     SetSurfaceProperties();
+#ifdef ENABLE_MM3D_PRESENTATION
+    LOG_INFO(Render_Vulkan,"MM3D presentation configuration mode={} images={} vsync={}",
+        static_cast<u32>(present_mode),image_count,Settings::values.use_vsync.GetValue());
+#endif
     if (needs_recreation) {
         return;
     }

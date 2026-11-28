@@ -40,6 +40,9 @@ std::string GenerateAnalogParamFromKeys(int key_up, int key_down, int key_left, 
 std::string AnalogToText(const Common::ParamPackage& param, const std::string& dir);
 std::string ButtonToText(const Common::ParamPackage& param);
 
+/// Recognized, connected SDL gamepads in connection order; excludes raw joysticks.
+std::vector<Common::ParamPackage> GetConnectedControllers();
+
 Common::ParamPackage GetControllerButtonBinds(const Common::ParamPackage& params, int button);
 Common::ParamPackage GetControllerAnalogBinds(const Common::ParamPackage& params, int analog);
 

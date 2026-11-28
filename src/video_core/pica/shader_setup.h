@@ -83,6 +83,15 @@ public:
 
     u64 GetSwizzleDataHash();
 
+    // A prepared shader already has both hashes. Dirty state deliberately fails
+    // this check so replay never reuses a snapshot after guest code changes.
+    bool HasSameProgram(const ShaderSetup& other) const {
+        return !program_code_hash_dirty && !swizzle_data_hash_dirty &&
+               !other.program_code_hash_dirty && !other.swizzle_data_hash_dirty &&
+               program_code_hash == other.program_code_hash &&
+               swizzle_data_hash == other.swizzle_data_hash;
+    }
+
     void DoProgramCodeFixup();
 
     inline void UpdateProgramCode(size_t offset, u32 value) {

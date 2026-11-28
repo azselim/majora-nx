@@ -79,7 +79,11 @@ struct Values {
     Settings::Setting<bool> microprofile_visible{false, Settings::Keys::microProfileDialogVisible};
 
     Settings::Setting<bool> single_window_mode{true, Settings::Keys::singleWindowMode};
+#if defined(ENABLE_MM3D_PRESENTATION) || defined(ENABLE_MM3D_GAME_FOLDER)
+    Settings::Setting<bool> fullscreen{true, Settings::Keys::fullscreen};
+#else
     Settings::Setting<bool> fullscreen{false, Settings::Keys::fullscreen};
+#endif
     Settings::Setting<bool> display_titlebar{true, Settings::Keys::displayTitleBars};
     Settings::Setting<bool> show_filter_bar{true, Settings::Keys::showFilterBar};
     Settings::Setting<bool> show_status_bar{true, Settings::Keys::showStatusBar};

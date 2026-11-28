@@ -101,6 +101,29 @@ Common::Rectangle<u32> SurfaceParams::GetScaledSubRect(const SurfaceParams& sub_
     return GetSubRect(sub_surface) * res_scale;
 }
 
+SurfaceInterval SurfaceParams::GetFlushInterval(SurfaceInterval request, SurfaceInterval dirty) const {
+    if (boost::icl::is_empty(request & dirty)) {
+        return {};
+    }
+    if (request.upper() - request.lower() > 8) {
+        return request & dirty;
+    }
+    // Preserve whole-region coalescing for color, fill, linear and mipmapped
+    // surfaces. Small CPU depth queries otherwise download the entire framebuffer.
+    if (pixel_format != PixelFormat::D24S8 || type != SurfaceType::DepthStencil ||
+        !is_tiled || levels != 1 || stride != width || width % 8 || height % 8) {
+        return dirty;
+    }
+    const auto overlap = request & dirty;
+    const u32 tile_bytes = BytesInPixels(8 * 8);
+    const SurfaceInterval tiles{
+        addr + Common::AlignDown(overlap.lower() - addr, tile_bytes),
+        addr + Common::AlignUp(overlap.upper() - addr, tile_bytes)};
+    // Download and clean the whole owned tile, so adjacent reads reuse it.
+    // Never mark another surface's dirty bytes clean or overwrite CPU-owned bytes.
+    return tiles & dirty & GetInterval();
+}
+
 SurfaceParams SurfaceParams::FromInterval(SurfaceInterval interval) const {
     SurfaceParams params = *this;
     const u32 level = LevelOf(interval.lower());

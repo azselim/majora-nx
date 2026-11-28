@@ -62,7 +62,7 @@ private:
         Common::Vec3<float> accel;
         Common::Vec3<float> gyro;
         std::unordered_map<int, std::tuple<float, float, bool>> touchpad;
-    } state;
+    } state{};
     std::string guid;
     int port;
     bool has_gyro{false};

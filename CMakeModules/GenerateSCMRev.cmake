@@ -43,6 +43,10 @@ set(HASH_FILES
     "${VIDEO_CORE}/pica/regs_internal.h"
 )
 set(COMBINED "")
+# file(READ) alone does not make shader edits trigger CMake regeneration.
+# Refresh the embedded cache version whenever any hashed source changes, so
+# incremental builds cannot pair new uniform data with stale cached shaders.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${HASH_FILES})
 foreach (F IN LISTS HASH_FILES)
     file(READ ${F} TMP)
     set(COMBINED "${COMBINED}${TMP}")

@@ -13,8 +13,12 @@
 
 namespace AudioCore::Codec {
 
-StereoBuffer16 DecodeADPCM(const u8* const data, const std::size_t sample_count,
-                           const std::array<s16, 16>& adpcm_coeff, ADPCMState& state) {
+StereoBuffer16 DecodeADPCM(const u8* const data, std::size_t sample_count,
+                           const std::array<s16, 16>& adpcm_coeff, ADPCMState& state,
+                           bool exact_length) {
+    // Legacy HLE rounded odd lengths up and decoded the padding nibble.
+    if (!exact_length)
+        sample_count += sample_count % 2;
     // GC-ADPCM with scale factor and variable coefficients.
     // Frames are 8 bytes long containing 14 samples each.
     // Samples are 4 bits (one nibble) long.
@@ -25,9 +29,7 @@ StereoBuffer16 DecodeADPCM(const u8* const data, const std::size_t sample_count,
         0, 1, 2, 3, 4, 5, 6, 7, -8, -7, -6, -5, -4, -3, -2, -1,
     };
 
-    const std::size_t ret_size =
-        sample_count % 2 == 0 ? sample_count : sample_count + 1; // Ensure multiple of two.
-    StereoBuffer16 ret(ret_size);
+    StereoBuffer16 ret(sample_count);
 
     int yn1 = state.yn1, yn2 = state.yn2;
 
@@ -65,9 +67,13 @@ StereoBuffer16 DecodeADPCM(const u8* const data, const std::size_t sample_count,
             ret[outputi].fill(sample1);
             outputi++;
 
-            const s16 sample2 = decode_sample(SIGNED_NIBBLES[data[datai] & 0xF]);
-            ret[outputi].fill(sample2);
-            outputi++;
+            // An odd-length buffer ends after the high nibble. Decoding the
+            // padding nibble adds a sample to every loop and advances history.
+            if (outputi < sample_count) {
+                const s16 sample2 = decode_sample(SIGNED_NIBBLES[data[datai] & 0xF]);
+                ret[outputi].fill(sample2);
+                outputi++;
+            }
 
             datai++;
         }

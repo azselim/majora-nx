@@ -1,3 +1,6 @@
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/interpolation_performance.h"
+#endif
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
@@ -272,12 +275,26 @@ void StreamBuffer::WaitPendingOperations(u64 requested_upper_bound) {
     if (!invalidation_mark) {
         return;
     }
+    u64 required_tick{};
     while (requested_upper_bound > wait_bound && wait_cursor < *invalidation_mark) {
         auto& watch = previous_watches[wait_cursor];
         wait_bound = watch.upper_bound;
-        scheduler.Wait(watch.tick);
+        required_tick = std::max(required_tick, watch.tick);
         ++wait_cursor;
     }
+    // All allocations are consumed by the same ordered graphics queue. Waiting
+    // for the latest overlapping submission also protects every earlier one.
+    if (!required_tick || scheduler.IsFree(required_tick))
+        return;
+#ifdef ENABLE_MM3D_PRESENTATION
+    using namespace MM3D::InterpolationPerformance;
+    const Part part = type == BufferType::Download ? Part::DownloadReuse :
+        usage & vk::BufferUsageFlagBits::eUniformBuffer ? Part::UniformReuse :
+        usage & vk::BufferUsageFlagBits::eUniformTexelBuffer ? Part::TexelReuse :
+        usage & vk::BufferUsageFlagBits::eVertexBuffer ? Part::VertexReuse : Part::UploadReuse;
+    Scope timing{part};
+#endif
+    scheduler.Wait(required_tick);
 }
 
 } // namespace Vulkan

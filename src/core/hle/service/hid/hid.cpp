@@ -24,6 +24,13 @@
 #include "core/hle/service/ir/ir_user.h"
 #include "core/hle/service/service.h"
 #include "core/movie.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/input_latency.h"
+#include "mm3d/stick_controls.h"
+#include "mm3d/classic_saving.h"
+#include "mm3d/ocarina_input.h"
+#include "mm3d/file_select_input.h"
+#endif
 
 SERVICE_CONSTRUCT_IMPL(Service::HID::Module)
 SERIALIZE_EXPORT_IMPL(Service::HID::Module)
@@ -121,6 +128,12 @@ void Module::LoadInputDevices() {
                    Settings::values.current_input_profile.buttons.begin() +
                        Settings::NativeButton::BUTTON_HID_END,
                    buttons.begin(), Input::CreateDevice<Input::ButtonDevice>);
+#ifdef ENABLE_MM3D_PRESENTATION
+    for(unsigned i=0;i<stick_clicks.size();++i)
+        stick_clicks[i]=Input::CreateDevice<Input::ButtonDevice>(
+            Settings::values.current_input_profile.buttons[Settings::NativeButton::LeftStickClick+i]);
+    MM3D::StickControls::host_buttons=0;MM3D::StickControls::host_pressed=0;
+#endif
     circle_pad = Input::CreateDevice<Input::AnalogDevice>(
         Settings::values.current_input_profile.analogs[Settings::NativeAnalog::CirclePad]);
     motion_device = Input::CreateDevice<Input::MotionDevice>(
@@ -148,6 +161,10 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         LoadInputDevices();
 
     using namespace Settings::NativeButton;
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::StickControls::Publish((stick_clicks[0]->GetStatus()?MM3D::StickControls::Left:0u)|
+                                (stick_clicks[1]->GetStatus()?MM3D::StickControls::Right:0u));
+#endif
 
     if (artic_controller.get() && artic_controller->IsReady()) {
         constexpr u32 HID_VALID_KEYS = 0xF0003FFF;
@@ -161,6 +178,11 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         s16 circle_pad_y = data.c_pad_y;
 
         system.Movie().HandlePadAndCircleStatus(state, circle_pad_x, circle_pad_y);
+#ifdef ENABLE_MM3D_PRESENTATION
+        MM3D::OcarinaInput::Filter(state.hex);
+        MM3D::ClassicSaving::FilterArrivalPad(state.hex,circle_pad_x,circle_pad_y);
+        MM3D::FileSelectInput::Filter(state.hex,circle_pad_x,circle_pad_y);
+#endif
 
         mem->pad.current_state.hex = state.hex;
         mem->pad.index = next_pad_index;
@@ -182,6 +204,9 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         pad_entry.delta_removals.hex = changed.hex & old_state.hex;
         pad_entry.circle_pad_x = circle_pad_x;
         pad_entry.circle_pad_y = circle_pad_y;
+#ifdef ENABLE_MM3D_PRESENTATION
+        MM3D::InputLatency::Hid(state.hex,changed.hex);
+#endif
 
         // If we just updated index 0, provide a new timestamp
         if (mem->pad.index == 0) {
@@ -201,6 +226,14 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         touch_entry.valid.Assign(pressed ? 1 : 0);
 
         system.Movie().HandleTouchStatus(touch_entry);
+#ifdef ENABLE_MM3D_PRESENTATION
+        if(MM3D::ClassicSaving::ResumeNoticeArmed() || MM3D::FileSelectInput::Blocked()) {
+            touch_entry.x=0;touch_entry.y=0;touch_entry.valid.Assign(0);
+        }
+#endif
+#ifdef ENABLE_MM3D_GAME_FOLDER
+        touch_entry.x=0;touch_entry.y=0;touch_entry.valid.Assign(0);
+#endif
     } else {
         state.a.Assign(buttons[A - BUTTON_HID_BEGIN]->GetStatus());
         state.b.Assign(buttons[B - BUTTON_HID_BEGIN]->GetStatus());
@@ -241,6 +274,11 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         circle_pad_old_y.push_back(circle_pad_new_y);
 
         system.Movie().HandlePadAndCircleStatus(state, circle_pad_x, circle_pad_y);
+#ifdef ENABLE_MM3D_PRESENTATION
+        MM3D::OcarinaInput::Filter(state.hex);
+        MM3D::ClassicSaving::FilterArrivalPad(state.hex,circle_pad_x,circle_pad_y);
+        MM3D::FileSelectInput::Filter(state.hex,circle_pad_x,circle_pad_y);
+#endif
 
         const DirectionState direction = GetStickDirectionState(circle_pad_x, circle_pad_y);
         state.circle_up.Assign(direction.up);
@@ -268,6 +306,9 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         pad_entry.delta_removals.hex = changed.hex & old_state.hex;
         pad_entry.circle_pad_x = circle_pad_x;
         pad_entry.circle_pad_y = circle_pad_y;
+#ifdef ENABLE_MM3D_PRESENTATION
+        MM3D::InputLatency::Hid(state.hex,changed.hex);
+#endif
 
         // If we just updated index 0, provide a new timestamp
         if (mem->pad.index == 0) {
@@ -294,6 +335,14 @@ void Module::UpdatePadCallback(std::uintptr_t user_data, s64 cycles_late) {
         touch_entry.valid.Assign(pressed ? 1 : 0);
 
         system.Movie().HandleTouchStatus(touch_entry);
+#ifdef ENABLE_MM3D_PRESENTATION
+        if(MM3D::ClassicSaving::ResumeNoticeArmed() || MM3D::FileSelectInput::Blocked()) {
+            touch_entry.x=0;touch_entry.y=0;touch_entry.valid.Assign(0);
+        }
+#endif
+#ifdef ENABLE_MM3D_GAME_FOLDER
+        touch_entry.x=0;touch_entry.y=0;touch_entry.valid.Assign(0);
+#endif
     }
 
     // TODO(bunnei): We're not doing anything with offset 0xA8 + 0x18 of HID SharedMemory, which

@@ -17,6 +17,10 @@
 #include "core/core_timing.h"
 #include "core/perf_stats.h"
 #include "video_core/gpu.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/diagnostics.h"
+#include "mm3d/pause_control.h"
+#endif
 
 using namespace std::chrono_literals;
 using DoubleSecs = std::chrono::duration<double, std::chrono::seconds::period>;
@@ -32,7 +36,11 @@ namespace Core {
 
 std::atomic<bool> PerfStats::game_frames_updated = true;
 
-PerfStats::PerfStats(u64 title_id) : title_id(title_id) {}
+PerfStats::PerfStats(u64 title_id) : title_id(title_id) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::ResetGuestFrames();
+#endif
+}
 
 PerfStats::~PerfStats() {
     if (!Settings::values.record_frame_times || title_id == 0) {
@@ -110,10 +118,13 @@ void PerfStats::EndSystemFrame() {
     previous_frame_end = frame_end;
 }
 
-void PerfStats::EndGameFrame() {
+void PerfStats::EndGameFrame([[maybe_unused]] s64 guest_time_us) {
     std::scoped_lock lock{object_mutex};
 
     game_frames += 1;
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::OnGuestFrame(guest_time_us);
+#endif
     PerfStats::game_frames_updated = true;
     Common::Profiling::MarkFrame();
 }
@@ -274,6 +285,9 @@ bool FrameLimiter::IsFrameAdvancing() const {
 }
 
 void FrameLimiter::SetFrameAdvancing(bool value) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::SetInspectionPaused(value);
+#endif
     const bool was_enabled = frame_advancing_enabled.exchange(value);
     if (was_enabled && !value) {
         // Set the event to let emulation continue

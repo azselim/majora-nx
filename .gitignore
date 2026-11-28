@@ -64,3 +64,52 @@ GIT-TAG
 
 # verify-release.sh downloads
 verify/
+# MM3D local/proprietary inputs and generated runtime data
+*.3ds
+*.cci
+*.cia
+*.cxi
+*.app
+*.zcci
+*.sav
+*.state
+*.log
+*.log.*
+*.spv
+*.shbin
+*.key
+*.keys
+roms/
+saves/
+sdmc/
+nand/
+user/
+extracted/
+extracted-content/
+shader-cache/
+shader_cache/
+shaders-generated/
+logs/
+caches/
+aes_keys.txt
+seeddb.bin
+movable.sed
+boot9.bin
+boot11.bin
+mm3d-local/
+imgui.ini
+
+*.3DS
+*.CCI
+*.CIA
+*.CXI
+*.SAV
+
+# Private working notes and local generated inputs are never release source.
+/HANDOFF.md
+/DEVELOPMENT.md
+/Project
+/--visibility-depth
+/artifacts/
+/assets/
+/resources/mm3d/project-restoration/romfs/message/

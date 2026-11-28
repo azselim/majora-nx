@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <span>
@@ -20,6 +21,12 @@ VK_DEFINE_HANDLE(VmaAllocation)
 namespace Frontend {
 class EmuWindow;
 }
+
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/camera_midpoint.h"
+#include "mm3d/input_latency.h"
+namespace MM3D { class Overlay; }
+#endif
 
 namespace Vulkan {
 
@@ -59,6 +66,10 @@ public:
 #endif
 
 struct Frame {
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D::InputLatency::Frame input_timing;
+    bool interpolated_pair{};
+#endif
     u32 width;
     u32 height;
     u32 present_width;
@@ -85,7 +96,8 @@ struct Frame {
 class PresentWindow final {
 public:
     explicit PresentWindow(Frontend::EmuWindow& emu_window, const Instance& instance,
-                           Scheduler& scheduler, bool low_refresh_rate);
+                           Scheduler& scheduler, bool low_refresh_rate,
+                           bool primary_window = false);
     ~PresentWindow();
 
     /// Waits for all queued frames to finish presenting.
@@ -132,6 +144,9 @@ private:
 
     void RecreateSwapchain(u32 width, u32 height);
 
+    /// The present queue shares the scheduler's lock unless it is a separate queue.
+    std::mutex& SubmitMutex();
+
     void AcquireSwapchainImage(u32 width, u32 height);
 
     struct BlitSource {
@@ -146,9 +161,14 @@ private:
     void RecordBlitToSwapchain(vk::CommandBuffer cmdbuf, const BlitSource& source,
                                vk::Image swapchain_image, bool overlay_follows);
 
-    void SubmitAndPresent(vk::CommandBuffer cmdbuf, vk::Semaphore render_ready, vk::Fence fence);
+    void SubmitAndPresent(vk::CommandBuffer cmdbuf, vk::Semaphore render_ready, vk::Fence fence,
+                          Frame* timed_frame = nullptr, bool repeat = false);
 
-    void CopyToSwapchain(Frame* frame);
+    void CopyToSwapchain(Frame* frame, bool repeat = false);
+
+#ifdef ENABLE_MM3D_PRESENTATION
+    void RecordOverlayComposition(vk::CommandBuffer cmdbuf, Frame* frame, bool repeat);
+#endif
 
 #ifdef ENABLE_LSFG
     void CreateOverlayBuffer(Frame& frame);
@@ -190,10 +210,21 @@ private:
     std::mutex queue_mutex;
     std::mutex free_mutex;
     std::jthread present_thread;
+#ifdef ENABLE_MM3D_PRESENTATION
+    std::unique_ptr<MM3D::Overlay> mm3d_overlay;
+    // Owned by the presentation thread; never put back in the renderer's free pool
+    // until replaced. The background image excludes the settings overlay.
+    Frame* mm3d_retained{};
+    Frame mm3d_background{};
+    MM3D::CameraMidpoint::PresentationPacer midpoint_pacer;
+    u64 mm3d_timing_copy{};
+    u64 mm3d_timing_acquired{};
+#endif
     bool vsync_enabled{};
     bool blit_supported;
     bool async_presentation{true};
     bool use_present_thread{true};
+    bool defer_present_handoff{};
     void* last_render_surface{};
 #ifdef ENABLE_LSFG
     LsfgBridgePtr lsfg_bridge;

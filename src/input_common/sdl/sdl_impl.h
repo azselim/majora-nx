@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <memory>
+#include <map>
 #include <thread>
 #include <unordered_map>
 #include "common/settings.h"
@@ -29,6 +30,7 @@ public:
 
     /// Handle SDL_Events for joysticks from SDL_PollEvent
     void HandleGameControllerEvent(const SDL_Event& event);
+    std::vector<Common::ParamPackage> ConnectedControllers() override;
 
     // returns a pointer to a vector of joysticks that match the needs of this device.
     // will be a pointer because it will be updated when new joysticks are added
@@ -36,7 +38,7 @@ public:
         const std::string& guid);
     std::shared_ptr<SDLJoystick> GetSDLJoystickBySDLID(SDL_JoystickID sdl_id);
 
-    Common::ParamPackage GetSDLControllerButtonBind(const Common::ParamPackage a_button_params,
+    static Common::ParamPackage GetSDLControllerButtonBind(const Common::ParamPackage a_button_params,
                                                     Settings::NativeButton::Values button);
     Common::ParamPackage GetSDLControllerAnalogBindByGUID(const std::string& guid, int port,
                                                           Settings::NativeAnalog::Values analog);
@@ -63,6 +65,8 @@ private:
     std::shared_ptr<std::vector<std::shared_ptr<SDLJoystick>>> joystick_vector =
         std::make_shared<std::vector<std::shared_ptr<SDLJoystick>>>();
     std::mutex joystick_map_mutex;
+    std::map<SDL_JoystickID, Common::ParamPackage> connected_controllers;
+    SDL_JoystickID active_controller = -1; // Last deliberate gamepad button press.
 
     std::shared_ptr<SDLTouchFactory> touch_factory;
     std::shared_ptr<SDLButtonFactory> button_factory;

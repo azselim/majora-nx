@@ -17,6 +17,9 @@
 #include "video_core/pica/regs_lcd.h"
 #include "video_core/pica/shader_setup.h"
 #include "video_core/pica/shader_unit.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "video_core/pica/cpu_vertex_replay.h"
+#endif
 
 namespace Memory {
 class MemorySystem;
@@ -123,6 +126,17 @@ public:
     void ProcessCmdList(PAddr list, u32 size, bool ignore_list);
     void ProcessCmdList(PAddr list, std::span<const u8> commands, bool ignore_list);
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    bool CanReplayCpuVertices() const { return cpu_vertex_replay.Ready(); }
+    const CpuVertexReplay& GetCpuVertexReplay() const { return cpu_vertex_replay; }
+    bool ReplayCpuVertices(const Uniforms& uniforms,
+                           const PrimitiveAssembler::TriangleHandler& triangle_handler,
+                           std::span<const AttributeBuffer> replacement_inputs = {}) {
+        return cpu_vertex_replay.Replay(*shader_engine, vs_setup, regs.internal, uniforms, triangle_handler,
+                                       replacement_inputs);
+    }
+#endif
+
 private:
     void InitializeRegs();
 
@@ -145,6 +159,11 @@ private:
     void DrawArrays(bool is_indexed);
 
     void LoadVertices(bool is_indexed);
+
+#ifdef ENABLE_MM3D_PRESENTATION
+    CpuVertexReplay cpu_vertex_replay;
+    bool capture_cpu_vertices{};
+#endif
 
 public:
     union Regs {
@@ -417,6 +436,11 @@ private:
     GeometryPipeline geometry_pipeline;
     PrimitiveAssembler primitive_assembler;
     CommandList cmd_list;
+#ifdef ENABLE_MM3D_PRESENTATION
+    PAddr camera_upload_word_address{};
+    PAddr camera_upload_list_address{};
+    bool camera_upload_source_valid{};
+#endif
     std::unique_ptr<ShaderEngine> shader_engine;
 };
 

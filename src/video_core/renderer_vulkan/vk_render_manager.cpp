@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <algorithm>
 #include "common/assert.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
@@ -17,9 +18,65 @@ using VideoCore::PixelFormat;
 using VideoCore::SurfaceType;
 
 RenderManager::RenderManager(const Instance& instance, Scheduler& scheduler)
-    : instance{instance}, scheduler{scheduler} {}
+    : instance{instance}, scheduler{scheduler} {
+    scheduler.RegisterReplayDrain([this] { DrainReplay(); });
+}
 
-RenderManager::~RenderManager() = default;
+RenderManager::~RenderManager() {
+    scheduler.FlushReplay();
+    scheduler.RegisterReplayDrain({});
+}
+
+void RenderManager::SwapReplayState() {
+    std::swap(images, replay_images);
+    std::swap(aspects, replay_aspects);
+    std::swap(shadow_rendering, replay_shadow_rendering);
+    std::swap(pass, replay_pass);
+    std::swap(num_draws, replay_num_draws);
+}
+
+RenderManager::ReplayScope::ReplayScope(RenderManager& manager_, bool eligible,
+                                        std::span<const vk::Image> writes) {
+    if (!eligible || !manager_.scheduler.ReplayBatchingEnabled()) return;
+    manager = &manager_;
+    if (!manager->scheduler.HasReplay()) {
+        manager->replay_writes.clear();
+        manager->replay_writes_known = true;
+    }
+    manager->replay_writes_known &= !writes.empty();
+    for (const auto image : writes) {
+        if (image && std::find(manager->replay_writes.begin(), manager->replay_writes.end(), image) ==
+                         manager->replay_writes.end())
+            manager->replay_writes.push_back(image);
+    }
+    manager->SwapReplayState();
+    manager->scheduler.BeginReplayCapture();
+}
+
+bool RenderManager::CanReadbackBeforeReplay(vk::Image source) const {
+    return source && scheduler.HasReplay() && replay_writes_known && !replay_writes.empty() &&
+           std::find(replay_writes.begin(), replay_writes.end(), source) == replay_writes.end();
+}
+
+RenderManager::ReplayScope::~ReplayScope() {
+    if (!manager) return;
+    manager->scheduler.EndReplayCapture();
+    manager->SwapReplayState();
+    if (manager->scheduler.ReplayLimitReached()) manager->scheduler.FlushReplay();
+}
+
+void RenderManager::DrainReplay() {
+    // End the still-open native pass before appending replay work. The replay
+    // lane has its own pass state and may span many recorded draw scopes.
+    EndRendering();
+    SwapReplayState();
+    scheduler.BeginReplayCapture();
+    EndRendering();
+    scheduler.EndReplayCapture();
+    SwapReplayState();
+    replay_writes.clear();
+    replay_writes_known = false;
+}
 
 void RenderManager::BeginRendering(const Framebuffer* framebuffer,
                                    Common::Rectangle<u32> draw_rect) {
@@ -40,6 +97,10 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer,
         .clear = {},
         .do_clear = false,
     };
+    // Drain before replacing attachment metadata: pending replay may sample an
+    // attachment that the new framebuffer will overwrite.
+    if (scheduler.HasReplay() &&
+        (!(pass == new_pass) || !scheduler.NativeDrawActive())) scheduler.FlushReplay();
     images = framebuffer->Images();
     aspects = framebuffer->Aspects();
     shadow_rendering = framebuffer->shadow_rendering;
@@ -47,12 +108,18 @@ void RenderManager::BeginRendering(const Framebuffer* framebuffer,
 }
 
 void RenderManager::BeginRendering(const RenderPass& new_pass) {
+    // Even a matching framebuffer is an ordering boundary outside a native
+    // draw scope. Drain before the equality shortcut, so it is reopened below.
+    if (!scheduler.NativeDrawActive() && !scheduler.CapturingReplay()) {
+        scheduler.FlushReplay();
+    }
     if (pass == new_pass) [[likely]] {
         num_draws++;
         return;
     }
 
     EndRendering();
+    ++passes_started;
     scheduler.Record([info = new_pass](vk::CommandBuffer cmdbuf) {
         const vk::RenderPassBeginInfo renderpass_begin_info = {
             .renderPass = info.render_pass,
@@ -68,6 +135,8 @@ void RenderManager::BeginRendering(const RenderPass& new_pass) {
 }
 
 void RenderManager::EndRendering() {
+    if (!scheduler.CapturingReplay() && !scheduler.DrainingReplay() &&
+        !scheduler.ReadingBeforeReplay()) scheduler.FlushReplay();
     if (!pass.render_pass) {
         return;
     }
@@ -131,7 +200,9 @@ void RenderManager::EndRendering() {
 
     // The Mali guide recommends flushing at the end of each major renderpass
     // Testing has shown this has a significant effect on rendering performance
-    if (num_draws > MinDrawsToFlush && instance.ShouldFlush()) {
+    if (num_draws > MinDrawsToFlush && instance.ShouldFlush() &&
+        !scheduler.CapturingReplay() && !scheduler.DrainingReplay() &&
+        !scheduler.ReadingBeforeReplay()) {
         scheduler.Flush();
         num_draws = 0;
     }

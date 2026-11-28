@@ -67,8 +67,9 @@ struct PresentUniformData {
     int screen_id_r = 0;
     int layer = 0;
     int reverse_interlaced = 0;
+    float opacity = 1.f;
 };
-static_assert(sizeof(PresentUniformData) == 112,
+static_assert(sizeof(PresentUniformData) == 116,
               "PresentUniformData does not structure in shader!");
 
 class RendererVulkan : public VideoCore::RendererBase
@@ -116,10 +117,21 @@ private:
     void DrawBottomScreen(const Layout::FramebufferLayout& layout,
                           const Common::Rectangle<u32>& bottom_screen);
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    bool midpoint_presenting{};
+    bool midpoint_async_skip{};
+    MM3D::CameraMidpoint::PresentationClock midpoint_clock;
+    unsigned midpoint_present_generation{};
+    std::array<unsigned,11> midpoint_status_counts{};
+    s64 midpoint_status_time{};
+    unsigned midpoint_status_pairs{};
+    void CaptureMidpointFrame(Frame* frame, const std::string& path);
+    void DrawMidpointTop(const Common::Rectangle<u32>& top_screen);
+#endif
     void DrawTopScreen(const Layout::FramebufferLayout& layout,
                        const Common::Rectangle<u32>& top_screen);
     void DrawSingleScreen(u32 screen_id, float x, float y, float w, float h,
-                          Layout::DisplayOrientation orientation);
+                          Layout::DisplayOrientation orientation, float opacity = 1.f);
     void DrawSingleScreenStereo(u32 screen_id_l, u32 screen_id_r, float x, float y, float w,
                                 float h, Layout::DisplayOrientation orientation);
 
@@ -172,6 +184,10 @@ private:
     DescriptorHeap present_heap;
     vk::UniquePipelineLayout present_pipeline_layout;
     std::array<vk::Pipeline, PRESENT_PIPELINES> present_pipelines;
+#ifdef ENABLE_MM3D_PRESENTATION
+    vk::Pipeline prompt_pipeline{};
+    vk::Pipeline midpoint_pipeline{};
+#endif
     std::array<vk::ShaderModule, PRESENT_PIPELINES> present_shaders;
     std::array<vk::Sampler, 2> present_samplers;
     vk::ShaderModule present_vertex_shader;

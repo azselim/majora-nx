@@ -197,6 +197,8 @@ private:
         friend class boost::serialization::access;
     };
 
+    // Host preference, not guest/save-state data. Changes take effect on the next buffer.
+    bool accurate_buffer = true;
     SourceState state;
     SourceState backup_state;
 

@@ -51,6 +51,7 @@ public:
      *       settings group will be created to store the key sequence and the hotkey context.
      */
     void SaveHotkeys();
+    void SetKeySequence(const QString& group, const QString& action, const QKeySequence& sequence);
 
     /**
      * Updates the button devices for a hotkey based on the controller_keyseq value

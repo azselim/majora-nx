@@ -16,6 +16,7 @@ layout (push_constant, std140) uniform DrawInfo {
     int screen_id_r;
     int layer;
     int reverse_interlaced;
+    float opacity;
 };
 
 layout (set = 0, binding = 0) uniform sampler2D screen_textures[3];
@@ -36,5 +37,5 @@ vec4 GetScreen(int screen_id) {
 }
 
 void main() {
-    color = GetScreen(screen_id_l);
+    color = GetScreen(screen_id_l) * opacity;
 }

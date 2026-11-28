@@ -8,6 +8,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QWindow>
+#include <QWheelEvent>
 #include "citra_qt/bootmanager.h"
 #include "citra_qt/citra_qt.h"
 #include "citra_qt/util/util.h"
@@ -22,6 +23,13 @@
 #include "core/perf_stats.h"
 #include "input_common/keyboard.h"
 #include "input_common/main.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/texture_picker.h"
+#include "mm3d/diagnostics.h"
+#include "mm3d/input_latency.h"
+#include "mm3d/player_settings.h"
+#include "core/hle/service/cfg/cfg.h"
+#endif
 #include "input_common/motion_emu.h"
 #include "video_core/custom_textures/custom_tex_manager.h"
 #include "video_core/gpu.h"
@@ -106,7 +114,32 @@ void EmuThread::run() {
     // so that the DebugModeLeft signal can be emitted before the
     // next execution step.
     bool was_active = false;
+#ifdef ENABLE_MM3D_PRESENTATION
+    auto game_language_config = Service::CFG::GetModule(system);
+    MM3D::PlayerSettings::game_language.store(game_language_config->GetSystemLanguage());
+    MM3D::PlayerSettings::game_language_status.store(0);
+    const auto apply_game_language = [&] {
+        using namespace MM3D::PlayerSettings;
+        const int requested = set_game_language.exchange(-1);
+        if (!SupportedLanguage(requested)) return;
+        const auto old_language=game_language_config->GetSystemLanguage();
+        game_language_config->SetSystemLanguage(static_cast<Service::CFG::SystemLanguage>(requested));
+        if(game_language_config->GetSystemLanguage()!=requested) {
+            game_language_config->SetSystemLanguage(old_language);
+            game_language_status.store(3);
+            game_language.store(old_language);
+            return;
+        }
+        const auto result=game_language_config->UpdateConfigNANDSavegame();
+        if(!result.IsSuccess())game_language_config->SetSystemLanguage(old_language);
+        game_language_status.store(result.IsSuccess()?2:3);
+        game_language.store(game_language_config->GetSystemLanguage());
+    };
+#endif
     while (!stop_run) {
+#ifdef ENABLE_MM3D_PRESENTATION
+        apply_game_language();
+#endif
         if (running) {
             if (!was_active)
                 emit DebugModeLeft();
@@ -142,6 +175,10 @@ void EmuThread::run() {
         }
     }
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    // A user may choose a language and quit directly from the paused overlay.
+    apply_game_language();
+#endif
     // Shutdown the core emulation
     system.Shutdown();
 
@@ -530,14 +567,67 @@ void GRenderWindow::closeEvent(QCloseEvent* event) {
 }
 
 void GRenderWindow::keyPressEvent(QKeyEvent* event) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (!is_secondary && (event->key() == Qt::Key_F1
+#ifndef ENABLE_MM3D_GAME_FOLDER
+        || event->key() == Qt::Key_F2
+#endif
+        ) && MM3D::presentation_available.load()) {
+        if (!event->isAutoRepeat()) {
+            MM3D::ToggleOverlayView(event->key()==Qt::Key_F2);
+            TouchReleased();
+            InputCommon::GetMotionEmu()->EndTilt();
+        }
+        event->accept();
+        return;
+    }
+#ifndef ENABLE_MM3D_GAME_FOLDER
+    if (!is_secondary && event->key() == Qt::Key_C && MM3D::presentation_available.load() &&
+        MM3D::overlay_visible.load() && !MM3D::PlayerOverlay() && !event->isAutoRepeat()) {
+        MM3D::Textures::Start();
+        event->accept();
+        return;
+    }
+#endif
+#endif
+#ifdef ENABLE_MM3D_PRESENTATION
+    if(!event->isAutoRepeat()) MM3D::InputLatency::Key(event->key(),true);
+#endif
     InputCommon::GetKeyboard()->PressKey(event->key());
 }
 
 void GRenderWindow::keyReleaseEvent(QKeyEvent* event) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (!is_secondary && (event->key() == Qt::Key_F1
+#ifndef ENABLE_MM3D_GAME_FOLDER
+        || event->key() == Qt::Key_F2
+#endif
+        ) && MM3D::presentation_available.load()) {
+        event->accept();
+        return;
+    }
+#endif
+#ifdef ENABLE_MM3D_PRESENTATION
+    if(!event->isAutoRepeat()) MM3D::InputLatency::Key(event->key(),false);
+#endif
     InputCommon::GetKeyboard()->ReleaseKey(event->key());
 }
 
 void GRenderWindow::mousePressEvent(QMouseEvent* event) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (!is_secondary) {
+        const auto [x, y] = ScaleTouch(event->position());
+        if (MM3D::Pointer(x, y, event->button() == Qt::LeftButton ? 0 : 1, true)) {
+            event->accept();
+            return;
+        }
+    }
+#endif
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    emit MouseActivity();
+    event->accept();
+    return;
+#endif
     if (event->source() == Qt::MouseEventSynthesizedBySystem) {
         return; // touch input is handled in TouchBeginEvent
     }
@@ -553,6 +643,20 @@ void GRenderWindow::mousePressEvent(QMouseEvent* event) {
 }
 
 void GRenderWindow::mouseMoveEvent(QMouseEvent* event) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (!is_secondary) {
+        const auto [x, y] = ScaleTouch(event->position());
+        if (MM3D::Pointer(x, y)) {
+            event->accept();
+            return;
+        }
+    }
+#endif
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    emit MouseActivity();
+    event->accept();
+    return;
+#endif
     if (event->source() == Qt::MouseEventSynthesizedBySystem) {
         return; // touch input is handled in TouchUpdateEvent
     }
@@ -565,6 +669,20 @@ void GRenderWindow::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void GRenderWindow::mouseReleaseEvent(QMouseEvent* event) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (!is_secondary) {
+        const auto [x, y] = ScaleTouch(event->position());
+        if (MM3D::Pointer(x, y, event->button() == Qt::LeftButton ? 0 : 1, false)) {
+            event->accept();
+            return;
+        }
+    }
+#endif
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    emit MouseActivity();
+    event->accept();
+    return;
+#endif
     if (event->source() == Qt::MouseEventSynthesizedBySystem) {
         return; // touch input is handled in TouchEndEvent
     }
@@ -577,12 +695,28 @@ void GRenderWindow::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void GRenderWindow::TouchBeginEvent(const QTouchEvent* event) {
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    if(!is_secondary && !event->points().isEmpty()) {
+        const auto [x,y]=ScaleTouch(event->points().first().position());
+        settings_touch_x=x;settings_touch_y=y;
+        MM3D::Pointer(x,y,0,true);
+    }
+    return;
+#endif
     // TouchBegin always has exactly one touch point, so take the .first()
     const auto [x, y] = ScaleTouch(event->points().first().position());
     this->TouchPressed(x, y);
 }
 
 void GRenderWindow::TouchUpdateEvent(const QTouchEvent* event) {
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    if(!is_secondary && !event->points().isEmpty()) {
+        const auto [x,y]=ScaleTouch(event->points().first().position());
+        settings_touch_x=x;settings_touch_y=y;
+        MM3D::Pointer(x,y);
+    }
+    return;
+#endif
     QPointF pos;
     int active_points = 0;
 
@@ -601,10 +735,25 @@ void GRenderWindow::TouchUpdateEvent(const QTouchEvent* event) {
 }
 
 void GRenderWindow::TouchEndEvent() {
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    if(!is_secondary)MM3D::Pointer(settings_touch_x,settings_touch_y,0,false);
+    return;
+#endif
     this->TouchReleased();
 }
 
 bool GRenderWindow::event(QEvent* event) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (!is_secondary && event->type() == QEvent::Wheel) {
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        const auto [x, y] = ScaleTouch(wheel->position());
+        const auto delta = wheel->angleDelta();
+        if (MM3D::Scroll(x, y, delta.x() / 120.f, delta.y() / 120.f)) {
+            event->accept();
+            return true;
+        }
+    }
+#endif
     switch (event->type()) {
     case QEvent::TouchBegin:
         TouchBeginEvent(static_cast<QTouchEvent*>(event));

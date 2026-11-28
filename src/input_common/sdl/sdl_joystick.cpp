@@ -159,6 +159,17 @@ SDL_GameController* SDLJoystick::GetSDLGameController() const {
 void SDLJoystick::SetSDLJoystick(SDL_Joystick* joystick, SDL_GameController* controller) {
     sdl_joystick.reset(joystick);
     sdl_controller.reset(controller);
+    {
+        std::lock_guard lock{mutex};
+        state = {}; // Never keep the last angular velocity after unplugging.
+    }
+    has_accel = has_gyro = false;
+    joystick_axis_centers.clear();
+    CreateControllerButtonMap();
+    CalibrateJoystickAxes();
+    // Sensor enablement belongs to the native handle, not this persistent
+    // wrapper. A reconnected controller starts with its sensors disabled.
+    EnableMotion();
 }
 
 void SDLJoystick::CreateControllerButtonMap() {

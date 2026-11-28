@@ -6,20 +6,26 @@
 #include <array>
 #include "audio_core/codec.h"
 #include "audio_core/hle/common.h"
+#include "audio_core/hle/accuracy.h"
 #include "audio_core/hle/source.h"
 #include "audio_core/interpolate.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "core/memory.h"
+#include "mm3d/audio_capture.h"
 
 namespace AudioCore::HLE {
 
 SourceStatus::Status Source::Tick(SourceConfiguration::Configuration& config,
                                   const s16_le (&adpcm_coeffs)[16]) {
+    if (MM3D::AudioCapture::active.load() && (state.enabled || config.dirty_raw))
+        MM3D::AudioCapture::Record(1, source_id, &config, sizeof(config),
+                                  adpcm_coeffs, sizeof(adpcm_coeffs));
     ParseConfig(config, adpcm_coeffs);
 
     if (state.enabled) {
         GenerateFrame();
+        MM3D::AudioCapture::Record(2, source_id, current_frame.data(), sizeof(current_frame));
     }
 
     return GetCurrentStatus();
@@ -423,9 +429,13 @@ void Source::GenerateFrame() {
                                 current_frame, frame_position);
             break;
         case InterpolationMode::Polyphase:
-            // TODO(merry): Implement polyphase interpolation
-            AudioInterp::Linear(state.interp_state, state.current_buffer, state.rate_multiplier,
-                                current_frame, frame_position);
+            if (accurate_buffer) {
+                AudioInterp::Polyphase(state.interp_state, state.current_buffer, state.rate_multiplier,
+                                      current_frame, frame_position);
+            } else {
+                AudioInterp::Linear(state.interp_state, state.current_buffer, state.rate_multiplier,
+                                    current_frame, frame_position);
+            }
             break;
         default:
             UNIMPLEMENTED();
@@ -450,9 +460,28 @@ bool Source::DequeueBuffer() {
     Buffer buf = state.input_queue.top();
     state.input_queue.pop();
 
+    const auto mode = accuracy_mode.load();
+    accurate_buffer = mode == AccuracyMode::All;
+    if (mode == AccuracyMode::Rupees && buf.format == Format::ADPCM &&
+        buf.mono_or_stereo == MonoOrStereo::Mono) {
+        if (const auto* signature = RupeeAudio::Find(state.adpcm_coeffs, buf.length)) {
+            const auto data = memory_system->GetPhysicalRef(buf.physical_address & 0xFFFFFFFC);
+            const auto count = RupeeAudio::PrefixBytes(buf.length);
+            if (data && data.GetSize() >= count)
+                accurate_buffer = RupeeAudio::Matches(*signature, buf.length,
+                                                      data.GetReadBytes<u8>(count));
+        }
+    }
+
     if (buf.adpcm_dirty) {
         state.adpcm_state.yn1 = buf.adpcm_yn[0];
         state.adpcm_state.yn2 = buf.adpcm_yn[1];
+        if (accurate_buffer && buf.format == Format::ADPCM) {
+            // The DSP also seeds the resampler with the supplied ADPCM
+            // history, including at loop restarts (verified against LLE).
+            state.interp_state.xn1.fill(buf.adpcm_yn[0]);
+            state.interp_state.xn2.fill(buf.adpcm_yn[1]);
+        }
     }
 
     // This physical address masking occurs due to how the DSP DMA hardware is configured by the
@@ -497,7 +526,8 @@ bool Source::DequeueBuffer() {
         case Format::ADPCM:
             DEBUG_ASSERT(num_channels == 1);
             state.current_buffer =
-                Codec::DecodeADPCM(data, buf.length, state.adpcm_coeffs, state.adpcm_state);
+                Codec::DecodeADPCM(data, buf.length, state.adpcm_coeffs, state.adpcm_state,
+                                   accurate_buffer);
             break;
         default:
             UNIMPLEMENTED();
@@ -509,6 +539,13 @@ bool Source::DequeueBuffer() {
                     source_id, buf.buffer_id, buf.length, buf.physical_address);
         state.current_buffer.clear();
         return true;
+    }
+
+    if (MM3D::AudioCapture::active.load()) {
+        const auto count = std::min<std::size_t>(state.current_buffer.size(), 65536);
+        const std::vector<std::array<s16, 2>> decoded(state.current_buffer.begin(),
+                                                   std::next(state.current_buffer.begin(), count));
+        MM3D::AudioCapture::Record(3, source_id, decoded.data(), decoded.size() * sizeof(decoded[0]));
     }
 
     // the first playthrough starts at play_position, loops start at the beginning of the buffer

@@ -3,6 +3,8 @@
 // Refer to the license.txt file included.
 
 #include <span>
+#include <cstdlib>
+#include <string_view>
 #include <boost/container/static_vector.hpp>
 #include <fmt/ranges.h>
 
@@ -508,11 +510,18 @@ bool Instance::CreateDevice() {
     }
 #endif
 
-    static constexpr std::array<f32, 1> queue_priorities = {1.0f};
+    // Diagnostic opt-in: preserve the default queue arrangement until measured
+    // on the target device. Same family means no image ownership transfers.
+    const char* separate_queue_env=std::getenv("DEKUI_SEPARATE_PRESENT_QUEUE");
+    const bool separate_queue_requested=separate_queue_env &&
+        std::string_view{separate_queue_env}=="1";
+    const bool separate_present_queue=separate_queue_requested &&
+        family_properties[queue_family_index].queueCount>=2;
+    static constexpr std::array<f32, 2> queue_priorities = {1.0f,1.0f};
 
     const vk::DeviceQueueCreateInfo queue_info = {
         .queueFamilyIndex = queue_family_index,
-        .queueCount = static_cast<u32>(queue_priorities.size()),
+        .queueCount = separate_present_queue ? 2u : 1u,
         .pQueuePriorities = queue_priorities.data(),
     };
 
@@ -685,7 +694,10 @@ bool Instance::CreateDevice() {
     VULKAN_HPP_DEFAULT_DISPATCHER.init(*device);
 
     graphics_queue = device->getQueue(queue_family_index, 0);
-    present_queue = device->getQueue(queue_family_index, 0);
+    present_queue = device->getQueue(queue_family_index, separate_present_queue ? 1 : 0);
+    LOG_INFO(Render_Vulkan,"Separate presentation queue: requested={} active={} family_queue_count={}",
+             separate_queue_requested,separate_present_queue,
+             family_properties[queue_family_index].queueCount);
 
     CreateAllocator();
     return true;

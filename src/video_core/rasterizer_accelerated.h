@@ -57,6 +57,10 @@ protected:
         }
     };
 
+    static void AppendTriangle(std::vector<HardwareVertex>& target,
+                               const Pica::OutputVertex& v0, const Pica::OutputVertex& v1,
+                               const Pica::OutputVertex& v2);
+
     /// Retrieve the range and the size of the input vertex
     VertexArrayInfo AnalyzeVertexArray(bool is_indexed, u32 stride_alignment = 1);
 

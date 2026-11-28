@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include "audio_core/interpolate.h"
+#include "audio_core/polyphase_table.h"
 #include "common/assert.h"
 
 namespace AudioCore::AudioInterp {
@@ -43,6 +44,8 @@ static void StepOverSamples(State& state, StereoBuffer16& input, float rate, Ste
         fposition += step_size;
     }
 
+    if (inputi != 0)
+        state.xn3 = input[inputi - 1];
     state.xn2 = input[inputi];
     state.xn1 = input[inputi + 1];
     state.fposition = fposition - inputi * scale_factor;
@@ -71,6 +74,38 @@ void Linear(State& state, StereoBuffer16& input, float rate, StereoFrame16& outp
                             static_cast<s16>(x0[1] + fraction * delta1 / scale_factor),
                         };
                     });
+}
+
+void Polyphase(State& state, StereoBuffer16& input, float rate, StereoFrame16& output,
+               std::size_t& outputi) {
+    ASSERT(rate > 0);
+    if (input.empty())
+        return;
+    input.insert(input.begin(), {state.xn3, state.xn2, state.xn1});
+    const u64 step_size = static_cast<u64>(rate * scale_factor);
+    u64 position = state.fposition;
+    std::size_t consumed = 0;
+    while (outputi < output.size()) {
+        consumed = static_cast<std::size_t>(position / scale_factor);
+        if (consumed + 3 >= input.size()) {
+            consumed = input.size() - 3;
+            break;
+        }
+        const auto& coefficients = PolyphaseCoefficients[(position & scale_mask) >> 17];
+        for (unsigned channel = 0; channel < 2; ++channel) {
+            s64 sum = 0;
+            for (unsigned tap = 0; tap < 4; ++tap)
+                sum += static_cast<s64>(input[consumed + tap][channel]) * coefficients[tap];
+            output[outputi][channel] = static_cast<s16>(std::clamp<s64>(sum >> 15, -32768, 32767));
+        }
+        ++outputi;
+        position += step_size;
+    }
+    state.xn3 = input[consumed];
+    state.xn2 = input[consumed + 1];
+    state.xn1 = input[consumed + 2];
+    state.fposition = position - consumed * scale_factor;
+    input.erase(input.begin(), std::next(input.begin(), consumed + 3));
 }
 
 } // namespace AudioCore::AudioInterp

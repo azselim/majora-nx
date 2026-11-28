@@ -60,6 +60,11 @@ int main(int argc, char* argv[]) {
     }
 #endif
 
+#ifdef ENABLE_MM3D_GAME_FOLDER
+    // This build has one entry point; CLI/room modes must not bypass the game gate.
+    return LaunchQtFrontend(argc, argv);
+#endif
+
     if (CitraCLI::CheckForOptions(CitraCLI::cli_capture_optstring, argc, argv)) {
         return CitraCLI::ParseCommand(argc, argv);
     }

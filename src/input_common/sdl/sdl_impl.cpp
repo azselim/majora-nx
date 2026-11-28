@@ -172,6 +172,8 @@ constexpr std::array<SDL_GameControllerButton, Settings::NativeButton::NumButton
         SDL_CONTROLLER_BUTTON_INVALID,
         SDL_CONTROLLER_BUTTON_GUIDE,
         SDL_CONTROLLER_BUTTON_INVALID,
+        SDL_CONTROLLER_BUTTON_LEFTSTICK,
+        SDL_CONTROLLER_BUTTON_RIGHTSTICK,
     }};
 constexpr std::array<SDL_GameControllerButton, Settings::NativeButton::NumButtons>
     nintendo_to_3ds_mapping = {{
@@ -193,6 +195,8 @@ constexpr std::array<SDL_GameControllerButton, Settings::NativeButton::NumButton
         SDL_CONTROLLER_BUTTON_INVALID,
         SDL_CONTROLLER_BUTTON_GUIDE,
         SDL_CONTROLLER_BUTTON_INVALID,
+        SDL_CONTROLLER_BUTTON_LEFTSTICK,
+        SDL_CONTROLLER_BUTTON_RIGHTSTICK,
     }};
 
 const std::map<Uint8, std::string> axis_names = {
@@ -347,6 +351,18 @@ Common::ParamPackage SDLState::GetSDLControllerAnalogBindByGUID(
     return params;
 }
 
+std::vector<Common::ParamPackage> SDLState::ConnectedControllers() {
+    // Copy metadata published by the SDL thread. The Qt thread never touches
+    // native controller handles while they may be closing on disconnect.
+    std::lock_guard lock{joystick_map_mutex};
+    std::vector<Common::ParamPackage> result;
+    for(const auto& [id,params]:connected_controllers) {
+        auto candidate=params;candidate.Set("active",id==active_controller?1:0);
+        result.push_back(std::move(candidate));
+    }
+    return result;
+}
+
 void SDLState::InitJoystick(int joystick_index) {
     SDL_Joystick* sdl_joystick = nullptr;
     SDL_GameController* sdl_gamecontroller = nullptr;
@@ -366,12 +382,21 @@ void SDLState::InitJoystick(int joystick_index) {
     const std::string guid = GetGUID(sdl_joystick);
 
     std::lock_guard lock{joystick_map_mutex};
+    const auto publish_controller=[&](int port) {
+        if(!sdl_gamecontroller)return;
+        Common::ParamPackage params{{"engine","sdl"},{"api","controller"}};
+        params.Set("guid",guid);params.Set("port",port);
+        // Existing Auto Map expects the native A position (right face button).
+        params.Set("button",int(SDL_CONTROLLER_BUTTON_B));
+        connected_controllers[SDL_JoystickInstanceID(sdl_joystick)]=std::move(params);
+    };
     if (joystick_map.find(guid) == joystick_map.end()) {
         auto joystick = std::make_shared<SDLJoystick>(guid, 0, sdl_joystick, sdl_gamecontroller);
         auto vec = std::make_shared<std::vector<std::shared_ptr<SDLJoystick>>>();
         vec->emplace_back(joystick);
         joystick_map[guid] = vec;
         joystick_vector->emplace_back(joystick);
+        publish_controller(0);
         return;
     }
 
@@ -381,15 +406,18 @@ void SDLState::InitJoystick(int joystick_index) {
     if (it != joystick_guid_list->end()) {
         (*it)->SetSDLJoystick(sdl_joystick, sdl_gamecontroller);
         joystick_vector->emplace_back(*it);
+        publish_controller((*it)->GetPort());
         return;
     }
     const int port = static_cast<int>(joystick_guid_list->size());
     auto joystick = std::make_shared<SDLJoystick>(guid, port, sdl_joystick, sdl_gamecontroller);
     joystick_guid_list->emplace_back(joystick);
     joystick_vector->emplace_back(joystick);
+    publish_controller(port);
 }
 
 void SDLState::CloseJoystick(SDL_JoystickID instance_id) {
+    {std::lock_guard lock{joystick_map_mutex};connected_controllers.erase(instance_id);}
     auto joystick = GetSDLJoystickBySDLID(instance_id);
     if (joystick) {
         LOG_DEBUG(Input, "Closing joystick with instance ID {}", instance_id);
@@ -401,6 +429,12 @@ void SDLState::CloseJoystick(SDL_JoystickID instance_id) {
 
 void SDLState::HandleGameControllerEvent(const SDL_Event& event) {
     switch (event.type) {
+    case SDL_CONTROLLERBUTTONDOWN: {
+        std::lock_guard lock{joystick_map_mutex};
+        if(connected_controllers.contains(event.cbutton.which))active_controller=event.cbutton.which;
+        break;
+    }
+
 
 #if SDL_VERSION_ATLEAST(2, 0, 14)
     case SDL_CONTROLLERSENSORUPDATE: {
@@ -453,6 +487,7 @@ void SDLState::CloseJoysticks() {
     std::lock_guard lock{joystick_map_mutex};
     joystick_map.clear();
     joystick_vector->clear();
+    connected_controllers.clear();
 }
 
 class SDLButton final : public Input::ButtonDevice {
@@ -1036,7 +1071,10 @@ public:
                 } else {
                     axis_event_count[id][axis]++;
                     if (axis_event_count[id][axis] == 2 && IsAxisAtPole(value) &&
-                        IsAxisAtPole(axis_memory[id][axis])) {
+                        IsAxisAtPole(axis_memory[id][axis]) &&
+                        std::abs(int(value) - int(axis_memory[id][axis])) > 32767 / 2) {
+                        // Two readings near the same pole (especially center jitter)
+                        // are not a digital release. Require a real transition.
                         // if there are two events and both are at poles, the only reasonable
                         // way that happens is if this is the second half of a digital axis release.
                         // So treat this as a release and make sure this is recorded as the center

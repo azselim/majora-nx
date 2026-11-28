@@ -5,6 +5,7 @@
 #pragma once
 
 #include <span>
+#include <mutex>
 
 #include "video_core/pica/regs_pipeline.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
@@ -100,6 +101,9 @@ public:
     vk::Queue GetPresentQueue() const {
         return present_queue;
     }
+
+    // Shared by all windows using the optional dedicated presentation queue.
+    std::mutex& PresentQueueMutex() const { return present_queue_mutex; }
 
     /// Returns true when a known debugging tool is attached.
     bool HasDebuggingToolAttached() const {
@@ -327,6 +331,7 @@ protected:
     DebugCallback debug_callback;
     std::string vendor_name;
     VmaAllocator allocator{};
+    mutable std::mutex present_queue_mutex;
     vk::Queue present_queue;
     vk::Queue graphics_queue;
     std::vector<vk::PhysicalDevice> physical_devices;

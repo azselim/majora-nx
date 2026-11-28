@@ -26,7 +26,8 @@ struct ADPCMState {
  * @return Decoded stereo signed PCM16 data, sample_count in length
  */
 StereoBuffer16 DecodeADPCM(const u8* data, const std::size_t sample_count,
-                           const std::array<s16, 16>& adpcm_coeff, ADPCMState& state);
+                           const std::array<s16, 16>& adpcm_coeff, ADPCMState& state,
+                           bool exact_length = true);
 
 /**
  * @param num_channels Number of channels

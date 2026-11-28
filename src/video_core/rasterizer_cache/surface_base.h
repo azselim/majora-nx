@@ -56,6 +56,23 @@ public:
         return modification_tick;
     }
 
+    SurfaceInterval GetFlushInterval(SurfaceInterval request, SurfaceInterval dirty) {
+        const auto selected = SurfaceParams::GetFlushInterval(request, dirty);
+        if (modification_tick != readback_tick) {
+            readback_tick = modification_tick;
+            tile_readbacks = 0;
+        }
+        // Sparse depth queries benefit from tiles. If the CPU starts scanning
+        // the buffer, revert to the existing bulk download policy after four
+        // tile downloads, until rendering or another write changes the surface.
+        if (!boost::icl::is_empty(selected) && selected != dirty &&
+            request.upper() - request.lower() <= 8) {
+            if (tile_readbacks >= 4) return dirty;
+            ++tile_readbacks;
+        }
+        return selected;
+    }
+
     bool IsCustom() const noexcept {
         return True(flags & SurfaceFlagBits::Custom) && custom_format != CustomPixelFormat::Invalid;
     }
@@ -80,6 +97,9 @@ public:
     }
 
 private:
+    u64 readback_tick{};
+    unsigned tile_readbacks{};
+
     /// Returns the fill buffer value starting from copy_addr
     std::array<u8, 4> MakeFillBuffer(PAddr copy_addr);
 

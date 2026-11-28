@@ -19,6 +19,14 @@
 #include "vk_platform.h"
 
 #include <vk_mem_alloc.h>
+#include <cstdlib>
+#include <string_view>
+#include <thread>
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "mm3d/interpolation_performance.h"
+#include "mm3d/overlay.h"
+#include "mm3d/pause_control.h"
+#endif
 
 MICROPROFILE_DEFINE(Vulkan_WaitPresent, "Vulkan", "Wait For Present", MP_RGB(128, 128, 128));
 
@@ -103,19 +111,27 @@ bool CanBlitToSwapchain(const vk::PhysicalDevice& physical_device, vk::Format fo
 } // Anonymous namespace
 
 PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& instance_,
-                             Scheduler& scheduler_, bool low_refresh_rate_)
+                             Scheduler& scheduler_, bool low_refresh_rate_,
+                             [[maybe_unused]] bool primary_window)
     : emu_window{emu_window_}, instance{instance_}, scheduler{scheduler_},
       low_refresh_rate{low_refresh_rate_},
       surface{CreateSurface(instance.GetInstance(), emu_window)}, next_surface{surface},
       swapchain{instance, emu_window.GetFramebufferLayout().width,
                 emu_window.GetFramebufferLayout().height, surface, low_refresh_rate_},
-      graphics_queue{instance.GetGraphicsQueue()}, present_renderpass{CreateRenderpass()},
+      graphics_queue{instance.GetPresentQueue()}, present_renderpass{CreateRenderpass()},
       vsync_enabled{Settings::values.use_vsync.GetValue()},
       blit_supported{
           CanBlitToSwapchain(instance.GetPhysicalDevice(), swapchain.GetSurfaceFormat().format)},
       async_presentation{Settings::values.async_presentation.GetValue()},
       use_present_thread{async_presentation},
       last_render_surface{emu_window.GetWindowInfo().render_surface} {
+
+#ifdef ENABLE_MM3D_PRESENTATION
+    // Diagnostic comparison with the old batching schedule. Always dispatch
+    // before a presentation wait, including the two-frame deadlock case.
+    const char* defer = std::getenv("DEKUI_DEFER_PRESENT_HANDOFF");
+    defer_present_handoff = defer && std::string_view{defer} == "1";
+#endif
 
     const u32 num_images = swapchain.GetImageCount();
     const vk::Device device = instance.GetDevice();
@@ -172,6 +188,18 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
     RecreateOverlayTargets();
 #endif
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (primary_window) {
+        // A host presenter must remain alive when the emulation thread is paused.
+        async_presentation = true;
+        use_present_thread = true;
+        // Font upload uses the same Vulkan queue; serialize with the scheduler.
+        std::scoped_lock lock{scheduler.submit_mutex};
+        mm3d_overlay = std::make_unique<MM3D::Overlay>(instance, GetSurfaceFormat(), num_images,
+                                                       &scheduler.submit_mutex);
+    }
+#endif
+
     if (use_present_thread) {
         present_thread = std::jthread([this](std::stop_token token) { PresentThread(token); });
     }
@@ -181,6 +209,7 @@ PresentWindow::~PresentWindow() {
     // The present thread records into the command pool and every frame destroyed below, so it has
     // to be gone before any of them are.
     present_thread.request_stop();
+    frame_cv.notify_all();
     if (present_thread.joinable()) {
         present_thread.join();
     }
@@ -189,6 +218,22 @@ PresentWindow::~PresentWindow() {
     scheduler.WaitWorker();
     const vk::Device device = instance.GetDevice();
     device.waitIdle();
+
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (mm3d_overlay) {
+        mm3d_overlay.reset();
+        if (mm3d_background.framebuffer) {
+            device.destroyFramebuffer(mm3d_background.framebuffer);
+        }
+        if (mm3d_background.image_view) {
+            device.destroyImageView(mm3d_background.image_view);
+        }
+        if (mm3d_background.image) {
+            vmaDestroyImage(instance.GetAllocator(), mm3d_background.image,
+                            mm3d_background.allocation);
+        }
+    }
+#endif
 
     // If the window is destroyed before the next_surface is
     // consumed, make sure to destroy it here to prevent a
@@ -243,7 +288,11 @@ void PresentWindow::RecreateFrame(Frame* frame, u32 width, u32 height) {
         .mipLevels = 1,
         .arrayLayers = 1,
         .samples = vk::SampleCountFlagBits::e1,
-        .usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc,
+        .usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc
+#ifdef ENABLE_MM3D_PRESENTATION
+                 | vk::ImageUsageFlagBits::eTransferDst
+#endif
+        ,
     };
 
     const VmaAllocationCreateInfo alloc_info = {
@@ -301,6 +350,13 @@ Frame* PresentWindow::GetRenderFrame() {
 
     // Wait for free presentation frames
     std::unique_lock lock{free_mutex};
+    if (defer_present_handoff && use_present_thread && free_queue.empty()) {
+        // The presenter may be waiting for a callback still buffered on this
+        // thread. Release its free-frame lock before handing off worker work.
+        lock.unlock();
+        scheduler.DispatchWork();
+        lock.lock();
+    }
     free_cv.wait(lock, [this] { return !free_queue.empty(); });
 
     // Take the frame from the queue
@@ -472,6 +528,11 @@ VideoCore::FrameGenerationDecision PresentWindow::ClassifyFrameGeneration() {
 #endif
 
 void PresentWindow::Present(Frame* frame) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (frame->input_timing.id) {
+        frame->input_timing.queued = MM3D::InputLatency::Now();
+    }
+#endif
     bool generating = false;
 #ifdef ENABLE_LSFG
     generating = frame->frame_gen.state == VideoCore::FrameGenerationState::Active;
@@ -498,11 +559,24 @@ void PresentWindow::Present(Frame* frame) {
         present_queue.push(frame);
         frame_cv.notify_one();
     });
+    // The next operation may acquire another frame without recording any GPU
+    // work (the native half of an interpolated pair). With one frame retained
+    // for paused redraws, that acquisition waits for this handoff to release the
+    // retained frame, so dispatch now instead of leaving it buffered here.
+    if (!defer_present_handoff) {
+        scheduler.DispatchWork();
+    }
 }
 
 void PresentWindow::WaitPresent() {
     if (!present_thread.joinable()) {
         return;
+    }
+
+    // Flush deferred handoffs even when no subsequent frame is acquired (pause,
+    // readback, resize or shutdown). Never dispatch while holding queue locks.
+    if (defer_present_handoff) {
+        scheduler.WaitWorker();
     }
 
     // Wait for the present queue to be empty
@@ -525,10 +599,31 @@ void PresentWindow::PresentThread(std::stop_token token) {
         std::unique_lock lock{queue_mutex};
 
         // Wait for presentation frames
+#ifdef ENABLE_MM3D_PRESENTATION
+        if (mm3d_overlay) {
+            frame_cv.wait_for(lock, std::chrono::milliseconds(16),
+                              [&] { return token.stop_requested() || !present_queue.empty(); });
+        } else
+#endif
         Common::CondvarWait(frame_cv, lock, token, [this] { return !present_queue.empty(); });
         if (token.stop_requested()) {
             return;
         }
+
+#ifdef ENABLE_MM3D_PRESENTATION
+        // Idle redraws reuse an exclusively retained frame. Its binary render-ready
+        // semaphore was consumed on the first presentation and must not be waited twice.
+        if (present_queue.empty()) {
+            std::exchange(lock, std::unique_lock{swapchain_mutex});
+            if (mm3d_retained && MM3D::inspection_paused.load()) {
+                const auto device = instance.GetDevice();
+                (void)device.waitForFences(mm3d_retained->present_done, true, UINT64_MAX);
+                device.resetFences(mm3d_retained->present_done);
+                CopyToSwapchain(mm3d_retained, true);
+            }
+            continue;
+        }
+#endif
 
         // Take the frame and notify anyone waiting
         Frame* frame = present_queue.front();
@@ -540,7 +635,32 @@ void PresentWindow::PresentThread(std::stop_token token) {
         // lock in WaitPresent is guaranteed to occur after here.
         std::exchange(lock, std::unique_lock{swapchain_mutex});
 
+#ifdef ENABLE_MM3D_PRESENTATION
+        if (mm3d_overlay && mm3d_retained) {
+            // Same-size snapshot copies are ordered by GPU barriers on the present
+            // queue. Only destroying/recreating that shared image needs a host wait.
+            // Keep ownership until this exceptional wait completes: once returned,
+            // the renderer may reset the frame's fence for its next submission.
+            const bool resize_snapshot = mm3d_background.width != frame->width ||
+                                         mm3d_background.height != frame->height;
+            if (resize_snapshot) {
+                (void)instance.GetDevice().waitForFences(mm3d_retained->present_done, true,
+                                                         UINT64_MAX);
+            }
+            std::scoped_lock fl{free_mutex};
+            free_queue.push(std::exchange(mm3d_retained, nullptr));
+            free_cv.notify_one();
+        }
+#endif
+
         CopyToSwapchain(frame);
+
+#ifdef ENABLE_MM3D_PRESENTATION
+        if (mm3d_overlay) {
+            mm3d_retained = frame;
+            continue;
+        }
+#endif
 
         // Free the frame for reuse
         std::scoped_lock fl{free_mutex};
@@ -724,6 +844,12 @@ bool PresentWindow::CopyToSwapchainGenerated(Frame* frame) {
 }
 #endif
 
+std::mutex& PresentWindow::SubmitMutex() {
+    return instance.GetPresentQueue() == instance.GetGraphicsQueue()
+               ? scheduler.submit_mutex
+               : instance.PresentQueueMutex();
+}
+
 void PresentWindow::RecreateSwapchain(u32 width, u32 height) {
 #ifdef ANDROID
     {
@@ -732,7 +858,7 @@ void PresentWindow::RecreateSwapchain(u32 width, u32 height) {
         surface = next_surface;
     }
 #endif
-    std::scoped_lock submit_lock{scheduler.submit_mutex};
+    std::scoped_lock submit_lock{SubmitMutex()};
     graphics_queue.waitIdle();
 #ifdef __SWITCH__
     swapchain.Destroy();
@@ -838,11 +964,20 @@ void PresentWindow::RecordBlitToSwapchain(vk::CommandBuffer cmdbuf, const BlitSo
 }
 
 void PresentWindow::SubmitAndPresent(vk::CommandBuffer cmdbuf, vk::Semaphore render_ready,
-                                     vk::Fence fence) {
+                                     vk::Fence fence, [[maybe_unused]] Frame* timed_frame,
+                                     [[maybe_unused]] bool repeat) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    // The overlay composition copies and draws into the frame before the blit.
+    static constexpr std::array<vk::PipelineStageFlags, 2> wait_stage_masks = {
+        vk::PipelineStageFlagBits::eAllCommands,
+        vk::PipelineStageFlagBits::eAllCommands,
+    };
+#else
     static constexpr std::array<vk::PipelineStageFlags, 2> wait_stage_masks = {
         vk::PipelineStageFlagBits::eColorAttachmentOutput,
         vk::PipelineStageFlagBits::eAllGraphics,
     };
+#endif
 
     const vk::Semaphore present_ready = swapchain.GetPresentReadySemaphore();
     const std::array wait_semaphores = {swapchain.GetImageAcquiredSemaphore(), render_ready};
@@ -857,7 +992,7 @@ void PresentWindow::SubmitAndPresent(vk::CommandBuffer cmdbuf, vk::Semaphore ren
         .pSignalSemaphores = &present_ready,
     };
 
-    std::scoped_lock submit_lock{scheduler.submit_mutex, recreate_surface_mutex};
+    std::scoped_lock submit_lock{SubmitMutex(), recreate_surface_mutex};
 
     try {
         graphics_queue.submit(submit_info, fence);
@@ -867,9 +1002,102 @@ void PresentWindow::SubmitAndPresent(vk::CommandBuffer cmdbuf, vk::Semaphore ren
     }
 
     swapchain.Present();
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (timed_frame && timed_frame->input_timing.id) {
+        MM3D::InputLatency::Presented(timed_frame->input_timing, mm3d_timing_copy,
+                                      mm3d_timing_acquired, MM3D::InputLatency::Now(), repeat);
+    }
+    if (mm3d_overlay && timed_frame) {
+        mm3d_overlay->Presented(); // submission attempt, not physical scanout completion
+    }
+#endif
 }
 
-void PresentWindow::CopyToSwapchain(Frame* frame) {
+#ifdef ENABLE_MM3D_PRESENTATION
+void PresentWindow::RecordOverlayComposition(vk::CommandBuffer cmdbuf, Frame* frame,
+                                             bool repeat) {
+    auto& background = mm3d_background;
+    if (background.width != frame->width || background.height != frame->height) {
+        RecreateFrame(&background, frame->width, frame->height);
+    }
+
+    // Save the clean composition on guest frames; restore it before every idle
+    // redraw so moving/closing translucent GUI windows leaves no trails.
+    const auto source = repeat ? background.image : frame->image;
+    const auto destination = repeat ? frame->image : background.image;
+    const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    const std::array barriers{
+        vk::ImageMemoryBarrier{
+            .srcAccessMask = vk::AccessFlagBits::eMemoryWrite,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+            .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = source,
+            .subresourceRange = range,
+        },
+        vk::ImageMemoryBarrier{
+            .srcAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
+            .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eTransferDstOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = destination,
+            .subresourceRange = range,
+        },
+    };
+    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+                           vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, barriers);
+    cmdbuf.copyImage(source, vk::ImageLayout::eTransferSrcOptimal, destination,
+                     vk::ImageLayout::eTransferDstOptimal,
+                     MakeImageCopy(frame->width, frame->height, frame->width, frame->height));
+    const vk::ImageMemoryBarrier ready{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
+        .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+        .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = destination,
+        .subresourceRange = range,
+    };
+    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                           vk::PipelineStageFlagBits::eAllCommands, {}, {}, {}, ready);
+    // Host-only work on the final frame, after composition and before swapchain transfer.
+    mm3d_overlay->Draw(cmdbuf, frame->framebuffer, frame->width, frame->height);
+}
+#endif
+
+void PresentWindow::CopyToSwapchain(Frame* frame, [[maybe_unused]] bool repeat) {
+#ifdef ENABLE_MM3D_PRESENTATION
+    const auto pacing_now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count();
+    const auto pacing_deadline =
+        midpoint_pacer.Deadline(pacing_now, frame->interpolated_pair && !repeat);
+    if (pacing_deadline > pacing_now) {
+        const auto target = std::chrono::steady_clock::time_point{
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::nanoseconds{pacing_deadline})};
+        // Timer coalescing can overshoot a simple sleep by several ms. Sleep
+        // for the bulk, then yield for at most the final 3 ms.
+        const auto coarse = target - std::chrono::milliseconds(3);
+        if (std::chrono::steady_clock::now() < coarse) {
+            std::this_thread::sleep_until(coarse);
+        }
+        while (std::chrono::steady_clock::now() < target) {
+            std::this_thread::yield();
+        }
+    }
+    if (frame->input_timing.id) {
+        frame->input_timing.pacing_arrival = pacing_now / 1000;
+        frame->input_timing.pacing_deadline = pacing_deadline / 1000;
+        frame->input_timing.paired = frame->interpolated_pair && !repeat;
+    }
+    mm3d_timing_copy = frame->input_timing.id ? MM3D::InputLatency::Now() : 0;
+#endif
 #ifndef ANDROID
     const bool use_vsync = Settings::values.use_vsync.GetValue();
     const bool size_changed = swapchain.GetWidth() != frame->present_width ||
@@ -890,6 +1118,9 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
 #endif
 
     AcquireSwapchainImage(frame->present_width, frame->present_height);
+#ifdef ENABLE_MM3D_PRESENTATION
+    mm3d_timing_acquired = frame->input_timing.id ? MM3D::InputLatency::Now() : 0;
+#endif
 
     bool overlays = false;
 #ifdef ENABLE_LSFG
@@ -900,6 +1131,11 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
     cmdbuf.begin(vk::CommandBufferBeginInfo{
         .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit,
     });
+#ifdef ENABLE_MM3D_PRESENTATION
+    if (mm3d_overlay) {
+        RecordOverlayComposition(cmdbuf, frame, repeat);
+    }
+#endif
     RecordBlitToSwapchain(cmdbuf,
                           BlitSource{
                               .image = frame->image,
@@ -917,7 +1153,9 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
 #endif
     cmdbuf.end();
 
-    SubmitAndPresent(cmdbuf, frame->render_ready, frame->present_done);
+    // A repeated frame's render-ready semaphore was consumed by its first presentation.
+    SubmitAndPresent(cmdbuf, repeat ? vk::Semaphore{} : frame->render_ready, frame->present_done,
+                     frame, repeat);
 }
 
 vk::RenderPass PresentWindow::CreateRenderpass() {
