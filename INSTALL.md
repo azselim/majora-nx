@@ -30,12 +30,15 @@ Re-run the script after updating Dekopon-DekUI so the game resources match the n
 
 Copy `dekopon-dekui.nro` to `sdmc:/switch/` (or any folder the Homebrew Menu scans) and launch it. Dekopon-DekUI keeps its data in `sdmc:/switch/dekopon-dekui/`, separate from a regular Dekopon install, so the two can be used side by side.
 
-Launch the game from the library. Dekopon-DekUI starts in the single-screen (top screen only) layout, and Majora's Mask 3D always boots that way. You can switch layouts from the quick menu for the current session; the layout is not saved between launches.
+Launch the game from the library. **Screen Layout** defaults to **Top screen only**. It is a normal saved setting: change it in **Settings > Layout** or the quick menu's **Display** page, and override it per game like any other setting.
 
 ## Controls
 
-- **L + R + Minus**: open or close the DekUI settings (General, Graphics, HUD, Difficulty, Restoration, QOL, Audio, Controls, About). Navigate with the D-pad or left stick, **A** to select, **B** to go back, **L/R** to switch tabs, **+** to close. In handheld mode you can also use the touchscreen.
-- **+ and -**: Dekopon's quick menu (save states, layouts, remapping, cheats). **Configure controller** in the DekUI Controls tab opens this menu.
+- **+ and -**: Dekopon's quick menu. While Majora's Mask 3D runs it has two extra pages:
+  - **Majora's Mask**: graphics, difficulty, restoration, quality of life, controls, audio, translation import and shader cache reset.
+  - **HUD Layout**: HUD scale, opacity and padding, plus scale and position for each HUD element and button.
+
+  Hold a direction to repeat it. Resets ask for a second press of **A**. Changes apply right away and are saved to DekUI's `presentation.json`.
 - **ZR + SELECT** (Minus), or a left-stick click if enabled, hides or shows the minimap during gameplay.
 
 Game touchscreen input is disabled while DekUI's single-screen presentation is active.

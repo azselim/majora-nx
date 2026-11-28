@@ -39,6 +39,11 @@ enum class QuickSection {
     Audio,
     Input,
     System,
+#ifdef ENABLE_MM3D_PRESENTATION
+    // Only populated while the DekUI overlay runs Majora's Mask 3D.
+    MM3D,
+    MM3DHud,
+#endif
     Count,
 };
 
@@ -148,5 +153,10 @@ void RefreshShaderCacheSize();
 void RefreshUniqueDataStatus();
 
 void ResetEntriesToDefaults();
+
+#ifdef ENABLE_MM3D_PRESENTATION
+// DekUI's player settings, in the MM3D and MM3DHud quick menu sections (dekui_settings.cpp).
+void BuildDekUI(std::vector<SettingEntry>& out);
+#endif
 
 } // namespace SwitchFrontend

@@ -361,7 +361,13 @@ std::vector<SettingsRow> BuildCategoryRows(Category category) {
 }
 
 std::vector<SettingsRow> BuildQuickRows(QuickSection section) {
-    return RowsFor(EntriesInQuick(section), false);
+#ifdef ENABLE_MM3D_PRESENTATION
+    // The DekUI pages are long enough to need their headings.
+    const bool with_headings = section == QuickSection::MM3D || section == QuickSection::MM3DHud;
+#else
+    const bool with_headings = false;
+#endif
+    return RowsFor(EntriesInQuick(section), with_headings);
 }
 
 std::vector<SettingsRow> BuildSearchRows(const std::string& query) {

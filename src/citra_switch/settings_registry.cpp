@@ -712,10 +712,17 @@ SettingEntry LosslessDllEntry() {
 
 SettingEntry ScreenLayoutEntry() {
     SettingEntry entry = Base({"Screen Layout", "How the two 3DS screens are arranged.",
-                               EntryFlag::QuickOnly, QuickSection::Display});
-    entry.id = "Screen Layout";
+                               EntryFlag::None, QuickSection::Display});
     entry.value = [] { return std::string{CurrentScreenLayoutName()}; };
-    entry.step = [](int dir) { StepScreenLayout(dir); };
+    entry.step = [](int dir) {
+        const int count = NumScreenLayoutPresets();
+        SetScreenLayoutPreset((GetScreenLayoutPreset() + dir + count) % count);
+    };
+    PersistLocal<int>(entry, "screen_layout", GetScreenLayoutPreset, SetScreenLayoutPreset,
+                      DefaultScreenLayoutPreset());
+    entry.using_global = IsScreenLayoutGlobal;
+    entry.set_global = SetScreenLayoutGlobal;
+    entry.save_global = [] { return ToText(GetGlobalScreenLayoutPreset()); };
     return entry;
 }
 
@@ -978,9 +985,9 @@ void BuildLayout(std::vector<SettingEntry>& out) {
     Table t{out, Category::Layout};
 
     t.Group("Screens");
+    t.Ini("Layout");
     t << ScreenLayoutEntry();
     t << SwapScreensEntry();
-    t.Ini("Layout");
     t << Relayout(Number({"Screen Gap", "Space left between the two screens.", EntryFlag::None,
                           QuickSection::Display},
                          v.screen_gap, 0, 200, 4, " px"));
@@ -1260,6 +1267,9 @@ std::vector<SettingEntry> BuildRegistry() {
     BuildConsole(entries);
     BuildStorage(entries);
     BuildAdvanced(entries);
+#ifdef ENABLE_MM3D_PRESENTATION
+    BuildDekUI(entries);
+#endif
     return entries;
 }
 
@@ -1317,6 +1327,12 @@ const char* QuickSectionName(QuickSection section) {
         return "Input";
     case QuickSection::System:
         return "System";
+#ifdef ENABLE_MM3D_PRESENTATION
+    case QuickSection::MM3D:
+        return "Majora's Mask";
+    case QuickSection::MM3DHud:
+        return "HUD Layout";
+#endif
     default:
         return "";
     }

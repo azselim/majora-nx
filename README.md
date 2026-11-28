@@ -13,8 +13,7 @@ The Legend of Zelda: Majora's Mask 3D (USA v1.1) into an enhanced single-screen 
 - A widescreen single-screen view, with the touchscreen HUD rebuilt around the top screen
 - 60fps camera and animation interpolation, presenting two frames per game frame
 - Project Restoration and HD HUD layouts, set up from a PC in one step
-- DekUI's player settings (HUD, difficulty, restoration, QOL, audio) on **L + R + Minus**, usable with
-  the controller or the touchscreen
+- DekUI's player settings (HUD, difficulty, restoration, QOL, audio) in Dekopon's own quick menu
 
 Other games run as they do on Dekopon, without the DekUI enhancements. See [INSTALL.md](INSTALL.md) to
 set up the game and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for current limitations.

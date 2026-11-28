@@ -170,9 +170,6 @@ bool IsEmulationPaused();
 // Advances the screen layout to the next preset while a game runs.
 void CycleScreenLayout();
 
-// Steps the screen layout by `delta` presets and applies it live.
-void StepScreenLayout(int delta);
-
 // Swaps which 3DS screen occupies which slot of the current arrangement.
 void ToggleSwapScreens();
 
@@ -203,6 +200,15 @@ bool DisplayFollowsDockState();
 
 // The name of the currently selected screen layout preset.
 const char* CurrentScreenLayoutName();
+
+// The layout presets as one saved setting. Index into the presets "Screen Layout" steps through.
+int NumScreenLayoutPresets();
+int GetScreenLayoutPreset();
+void SetScreenLayoutPreset(int index);
+int GetGlobalScreenLayoutPreset();
+int DefaultScreenLayoutPreset();
+bool IsScreenLayoutGlobal();
+void SetScreenLayoutGlobal(bool global);
 
 // The number of screen layout presets R3 and the quick menu can select.
 int GetScreenLayoutCount();

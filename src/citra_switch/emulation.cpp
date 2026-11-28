@@ -148,10 +148,6 @@ constexpr int kScreenGapStep = 4;
 // Kept consistent with Settings so the first press advances past the boot default.
 std::size_t s_layout_index = 0;
 
-#ifdef ENABLE_MM3D_PRESENTATION
-bool s_dekui_layout_applied = false;
-#endif
-
 // Bitmask of presets R3 cycles through. Bit i set means preset i is in the rotation.
 std::atomic<std::uint32_t> s_layout_cycle_mask{(1u << s_layout_presets.size()) - 1};
 
@@ -400,22 +396,13 @@ bool BootRom(const std::string& rom_arg) {
     ApplyPerGameConfig(settings_program_id);
 #ifdef ENABLE_MM3D_PRESENTATION
     DekUI::PrepareBoot(settings_program_id);
-    // The screen layout is never saved, so DekUI builds start each session single-screen.
-    // MM3D always boots that way: DekUI widens its top screen into a single 16:9 view.
-    const bool is_mm3d = settings_program_id == DekUI::kTitleId;
-    if (!s_dekui_layout_applied || is_mm3d) {
-        s_dekui_layout_applied = true;
-        Settings::values.layout_option = Settings::LayoutOption::TopScreenOnly;
-        Settings::values.swap_screen = false;
-        Settings::values.upright_screen = false;
-        Settings::values.upright_screen_flipped = false;
-        SyncLayoutIndex();
-    }
     // 3D is saved per game, so a per-game config keeps its choice.
-    if (is_mm3d && !HasPerGameConfig(settings_program_id)) {
+    if (settings_program_id == DekUI::kTitleId && !HasPerGameConfig(settings_program_id)) {
         Settings::values.render_3d = Settings::StereoRenderOption::Off;
     }
 #endif
+    // A per-game config may have swapped the layout settings underneath the preset index.
+    SyncLayoutIndex();
 
     system.ApplySettings();
     Settings::LogSettings();
@@ -448,19 +435,6 @@ void SetEmulationPaused(bool paused) {
 
 bool IsEmulationPaused() {
     return s_paused.load(std::memory_order_relaxed);
-}
-
-void StepScreenLayout(int delta) {
-    auto& system = Core::System::GetInstance();
-    if (!system.IsPoweredOn()) {
-        return;
-    }
-
-    const int count = static_cast<int>(s_layout_presets.size());
-    s_layout_index = static_cast<std::size_t>(((static_cast<int>(s_layout_index) + delta) % count +
-                                               count) %
-                                              count);
-    ApplyCurrentLayout();
 }
 
 bool IsOverlayScreenLayout() {
@@ -596,6 +570,70 @@ void SetFullscreenStretchEnabled(bool enabled) {
 
 const char* CurrentScreenLayoutName() {
     return s_layout_presets[s_layout_index].name;
+}
+
+int NumScreenLayoutPresets() {
+    return static_cast<int>(s_layout_presets.size());
+}
+
+int GetScreenLayoutPreset() {
+    return static_cast<int>(s_layout_index);
+}
+
+void SetScreenLayoutPreset(int index) {
+    s_layout_index = static_cast<std::size_t>(std::clamp(index, 0, NumScreenLayoutPresets() - 1));
+    ApplyCurrentLayout();
+}
+
+int GetGlobalScreenLayoutPreset() {
+    const auto& v = Settings::values;
+    for (std::size_t i = 0; i < s_layout_presets.size(); ++i) {
+        const ScreenLayoutPreset& preset = s_layout_presets[i];
+        if (preset.layout == v.layout_option.GetValue(true) &&
+            preset.swap_screen == v.swap_screen.GetValue(true) &&
+            preset.upright_screen == v.upright_screen.GetValue(true) &&
+            preset.upright_flipped == v.upright_screen_flipped.GetValue(true)) {
+            return static_cast<int>(i);
+        }
+    }
+    return GetScreenLayoutPreset();
+}
+
+int DefaultScreenLayoutPreset() {
+#ifdef ENABLE_MM3D_PRESENTATION
+    // DekUI widens MM3D's top screen into a single 16:9 view.
+    constexpr auto layout = Settings::LayoutOption::TopScreenOnly;
+#else
+    constexpr auto layout = Settings::LayoutOption::Default;
+#endif
+    for (std::size_t i = 0; i < s_layout_presets.size(); ++i) {
+        if (s_layout_presets[i].layout == layout) {
+            return static_cast<int>(i);
+        }
+    }
+    return 0;
+}
+
+bool IsScreenLayoutGlobal() {
+    return Settings::values.layout_option.UsingGlobal();
+}
+
+void SetScreenLayoutGlobal(bool global) {
+    auto& v = Settings::values;
+    // A new override starts from the layout already on screen.
+    const int seed = GetScreenLayoutPreset();
+    const bool seeding = !global && v.layout_option.UsingGlobal();
+    v.layout_option.SetGlobal(global);
+    v.swap_screen.SetGlobal(global);
+    v.upright_screen.SetGlobal(global);
+    v.upright_screen_flipped.SetGlobal(global);
+    v.small_screen_position.SetGlobal(global);
+    if (seeding) {
+        SetScreenLayoutPreset(seed);
+    } else {
+        SyncLayoutIndex();
+        s_layout_update_pending.store(true, std::memory_order_release);
+    }
 }
 
 int GetScreenLayoutCount() {

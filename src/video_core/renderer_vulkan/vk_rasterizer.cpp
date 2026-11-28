@@ -5,6 +5,7 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#include <unordered_map>
 
 #include "common/alignment.h"
 #include "common/literals.h"
@@ -60,6 +61,43 @@ MICROPROFILE_DEFINE(Vulkan_Drawing, "Vulkan", "Drawing", MP_RGB(128, 128, 192));
 MICROPROFILE_DEFINE(Vulkan_VertexArray, "Vulkan", "Vertex array upload", MP_RGB(60, 160, 200));
 MICROPROFILE_DEFINE(Vulkan_VertexFlush, "Vulkan", "Vertex range flush", MP_RGB(60, 200, 160));
 MICROPROFILE_DEFINE(Vulkan_VertexCompact, "Vulkan", "Vertex compaction", MP_RGB(160, 60, 200));
+
+#ifdef DEKOPON_PROFILING
+CITRA_PROFILE_COUNTER_DEFINE(TopScreenDraws, "Screens", "Top screen draw us");
+CITRA_PROFILE_COUNTER_DEFINE(BottomScreenDraws, "Screens", "Bottom screen draw us");
+
+// Host time spent drawing into each guest render target, credited to a screen once the game
+// display-transfers that target into a framebuffer.
+std::unordered_map<PAddr, u64> s_target_draw_ns;
+
+struct TargetDrawTimer {
+    PAddr target;
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    ~TargetDrawTimer() {
+        s_target_draw_ns[target] += static_cast<u64>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - start)
+                .count());
+    }
+};
+
+void CreditScreenDraws(const Pica::DisplayTransferConfig& config) {
+    const auto it = s_target_draw_ns.find(config.GetPhysicalInputAddress());
+    if (it != s_target_draw_ns.end()) {
+        // Framebuffers are stored rotated, so the bottom screen is 320 rows and the top 400.
+        if (config.output_height == 320) {
+            CITRA_PROFILE_COUNT(BottomScreenDraws, it->second / 1000);
+        } else {
+            CITRA_PROFILE_COUNT(TopScreenDraws, it->second / 1000);
+        }
+        s_target_draw_ns.erase(it);
+    }
+    // Render-to-texture targets are never transferred; don't let them pile up.
+    if (s_target_draw_ns.size() > 256) {
+        s_target_draw_ns.clear();
+    }
+}
+#endif
 CITRA_PROFILE_COUNTER_DEFINE(compacted_span, "Draw", "compacted vertices");
 
 using TriangleTopology = Pica::PipelineRegs::TriangleTopology;
@@ -861,6 +899,9 @@ void RasterizerVulkan::DrawTriangles() {
 
 bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     MICROPROFILE_SCOPE(Vulkan_Drawing);
+#ifdef DEKOPON_PROFILING
+    const TargetDrawTimer target_timer{regs.framebuffer.framebuffer.GetColorBufferPhysicalAddress()};
+#endif
     bool cpu_interpolation = false;
 #ifdef ENABLE_MM3D_PRESENTATION
     std::optional<MM3D::DungeonMapInterpolation::Identity> dungeon_map_identity;
@@ -3839,6 +3880,9 @@ void RasterizerVulkan::ClearAll(bool flush) {
 }
 
 bool RasterizerVulkan::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
+#ifdef DEKOPON_PROFILING
+    CreditScreenDraws(config);
+#endif
     const bool result=res_cache.AccelerateDisplayTransfer(config);
 #ifdef ENABLE_MM3D_PRESENTATION
     if(MM3D::ScreenShrink::native_normalized.load() &&

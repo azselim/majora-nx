@@ -36,6 +36,8 @@ enum class Item {
     Setting,
     Section,
     Separator,
+    // A settings group title. Indexes into the page's settings rows, like Setting.
+    Heading,
     SaveHere,
     LoadHere,
     Cheat,
@@ -69,6 +71,10 @@ enum class Page {
     Audio,
     Input,
     System,
+#ifdef ENABLE_MM3D_PRESENTATION
+    MM3D,
+    MM3DHud,
+#endif
     States,
     Cheats,
     Amiibo,
@@ -81,12 +87,27 @@ constexpr int NumPages = static_cast<int>(Page::Count);
 // Every page but Home, which L/R cycles through once you are inside one.
 constexpr int NumSections = NumPages - 1;
 
+#ifdef ENABLE_MM3D_PRESENTATION
+constexpr Page LastSettingsPage = Page::MM3DHud;
+#else
+constexpr Page LastSettingsPage = Page::System;
+#endif
+
 static_assert(static_cast<int>(Page::Display) == static_cast<int>(QuickSection::Display) &&
-                  static_cast<int>(Page::System) == static_cast<int>(QuickSection::System),
+                  static_cast<int>(LastSettingsPage) == NumQuickSections - 1,
               "the settings pages have to line up with QuickSection");
 
 bool IsSettingsPage(Page page) {
-    return page >= Page::Display && page <= Page::System;
+    return page >= Page::Display && page <= LastSettingsPage;
+}
+
+// Settings pages with nothing to show, like the DekUI ones outside Majora's Mask 3D, are hidden.
+bool IsPageShown(Page page) {
+    return !IsSettingsPage(page) || !EntriesInQuick(static_cast<QuickSection>(page)).empty();
+}
+
+bool IsHeading(Item item) {
+    return item == Item::Separator || item == Item::Heading;
 }
 
 const char* PageName(Page page) {
@@ -333,9 +354,11 @@ void BuildHomeRows() {
     s_rows.push_back({Item::SaveHere});
     s_rows.push_back({Item::LoadHere});
     s_rows.push_back({Item::Separator, 0});
-    for (int page = static_cast<int>(Page::Display); page <= static_cast<int>(Page::System);
+    for (int page = static_cast<int>(Page::Display); page <= static_cast<int>(LastSettingsPage);
          ++page) {
-        s_rows.push_back({Item::Section, page});
+        if (IsPageShown(static_cast<Page>(page))) {
+            s_rows.push_back({Item::Section, page});
+        }
     }
     s_rows.push_back({Item::Separator, 1});
     for (int page = static_cast<int>(Page::States); page < NumPages; ++page) {
@@ -352,7 +375,9 @@ void RebuildRows() {
     } else if (IsSettingsPage(page)) {
         s_settings = BuildQuickRows(static_cast<QuickSection>(page));
         for (int i = 0; i < static_cast<int>(s_settings.size()); ++i) {
-            s_rows.push_back({Item::Setting, i});
+            s_rows.push_back(
+                {s_settings[static_cast<std::size_t>(i)].is_header ? Item::Heading : Item::Setting,
+                 i});
         }
     } else if (page == Page::States) {
         s_state_page = std::clamp(s_state_page, 0, StatePageCount() - 1);
@@ -406,7 +431,8 @@ void RebuildRows() {
     if (s_rows.empty()) {
         return;
     }
-    if (s_rows[static_cast<std::size_t>(s_selected)].item == Item::Separator) {
+    if (IsHeading(s_rows[static_cast<std::size_t>(s_selected)].item) &&
+        s_selected + 1 < static_cast<int>(s_rows.size())) {
         ++s_selected;
     }
     const int max_scroll = std::max(0, static_cast<int>(s_rows.size()) - kMaxVisibleRows);
@@ -446,6 +472,8 @@ std::string Label(const Row& row) {
         return std::string{PageName(static_cast<Page>(row.index))} + "  >";
     case Item::Separator:
         return SeparatorLabel(row.index);
+    case Item::Heading:
+        return s_settings[static_cast<std::size_t>(row.index)].label;
     case Item::SaveHere:
         return "Save State";
     case Item::LoadHere:
@@ -604,7 +632,7 @@ void Repaint() {
         std::string value = Value(row);
         const bool no_value = value.empty();
         state.items.push_back(
-            {Label(row), std::move(value), no_value, row.item == Item::Separator});
+            {Label(row), std::move(value), no_value, IsHeading(row.item)});
     }
     VideoCore::SetOverlayMenuState(state);
 }
@@ -702,7 +730,7 @@ void MoveSelection(int dir) {
     }
     for (int step = 0; step < count; ++step) {
         s_selected = (s_selected + dir + count) % count;
-        if (s_rows[static_cast<std::size_t>(s_selected)].item != Item::Separator) {
+        if (!IsHeading(s_rows[static_cast<std::size_t>(s_selected)].item)) {
             break;
         }
     }
@@ -773,8 +801,10 @@ QuickMenuAction UpdateQuickMenu(const QuickMenuNav& nav) {
     bool changed = false;
 
     if (nav.tab_prev != nav.tab_next && CurrentPage() != Page::Home) {
-        const int current = s_page - static_cast<int>(Page::Display);
-        const int next = (current + (nav.tab_next ? 1 : -1) + NumSections) % NumSections;
+        int next = s_page - static_cast<int>(Page::Display);
+        do {
+            next = (next + (nav.tab_next ? 1 : -1) + NumSections) % NumSections;
+        } while (!IsPageShown(static_cast<Page>(next + static_cast<int>(Page::Display))));
         EnterPage(static_cast<Page>(next + static_cast<int>(Page::Display)));
         changed = true;
     }

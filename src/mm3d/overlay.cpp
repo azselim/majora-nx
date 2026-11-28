@@ -81,6 +81,10 @@
 #include <imgui.h>
 #include <backends/imgui_impl_vulkan.h>
 #include "mm3d/cpu_interpolation.h"
+#include "mm3d/player_menu.h"
+#include "common/microprofile.h"
+
+MICROPROFILE_DEFINE(MM3D_Overlay, "MM3D", "Overlay", MP_RGB(200, 160, 60));
 
 namespace MM3D {
 namespace {
@@ -109,8 +113,10 @@ void ApplyFrameInterpolation(bool enabled, bool cpu_vertices) {
     LOG_INFO(Render_Vulkan, "Interpolation settings: enabled={} vertex_processing={}",
              enabled, cpu_vertices ? "CPU" : "GPU");
 }
-void ApplyPresentationSettings(const Settings& settings) {
-    ApplyFrameInterpolation(settings.interpolation_60fps, settings.interpolation_cpu_vertices);
+// Re-applying interpolation restarts its capture, so callers skip it when it did not change.
+void ApplyPresentationSettings(const Settings& settings, bool frame_interpolation=true) {
+    if(frame_interpolation)
+        ApplyFrameInterpolation(settings.interpolation_60fps, settings.interpolation_cpu_vertices);
     HudAdjustments::Apply(settings.player_hud);
     PlayerHud::ApplyRupeeKeys(settings.rupee_keys);
     PlayerHud::ApplyCarrots(settings.carrots);
@@ -398,6 +404,8 @@ struct Overlay::Impl {
     vk::RenderPass renderpass;
     ImGuiContext* context{};
     Settings settings;
+    // When to write presentation.json after edits from the frontend's settings menu; <0 if clean.
+    double menu_save_at=-1;
     ImGuiStyle base_style;
     bool resize_settings_window=false;
     int settings_size_step=0;
@@ -561,12 +569,15 @@ Overlay::Overlay(const Vulkan::Instance& instance, vk::Format format, unsigned i
     std::snprintf(state.notebook_output, sizeof(state.notebook_output), "%s",
                   state.notebook.output_archive.c_str());
     Profiles::Load(state.directory.toStdString());
+    PlayerMenu::Publish(state.settings);
     host_present_attempts.store(0);
     overlay_visible.store(false);
     presentation_available.store(true);
     if (state.startup_trace) Trace::Start();
 }
 Overlay::~Overlay() {
+    PlayerMenu::Withdraw();
+    if(impl->menu_save_at>=0)impl->settings.Save(impl->directory+"presentation.json");
     Fog::disabled.store(false);
     WidescreenProbe::Stop();
     Widescreen::enabled.store(false);
@@ -590,15 +601,37 @@ Overlay::~Overlay() {
 }
 void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                    unsigned width, unsigned height) {
+    MICROPROFILE_SCOPE(MM3D_Overlay);
     auto& state = *impl;
     if(const int hidden=HudAdjustments::minimap_visibility_request.exchange(-1);hidden>=0) {
         state.settings.player_hud.hide_minimap=hidden!=0;
         state.status=state.settings.Save(state.directory+"presentation.json")?"Minimap visibility saved":"Minimap visibility save FAILED";
+        PlayerMenu::Publish(state.settings);
+    }
+    const double now = Now();
+    if(auto edits=PlayerMenu::TakeQueued();!edits.empty()) {
+        const bool interpolation=state.settings.interpolation_60fps;
+        const bool cpu_vertices=state.settings.interpolation_cpu_vertices;
+        for(const auto& edit:edits)edit(state.settings);
+        const bool interpolation_changed=interpolation!=state.settings.interpolation_60fps||
+            cpu_vertices!=state.settings.interpolation_cpu_vertices;
+        ApplyPresentationSettings(state.settings,interpolation_changed);
+        // CPU interpolation turns hardware shaders off; leaving it should turn them back on.
+        if(interpolation_changed&&
+           !(state.settings.interpolation_60fps&&state.settings.interpolation_cpu_vertices))
+            PlayerSettings::set_hardware_shaders.store(1);
+        PlayerMenu::Publish(state.settings);
+        // Holding a direction repeats edits every frame; save once the player settles.
+        state.menu_save_at=now+1.0;
+    }
+    if(state.menu_save_at>=0&&now>=state.menu_save_at) {
+        state.menu_save_at=-1;
+        if(!state.settings.Save(state.directory+"presentation.json"))
+            LOG_ERROR(Render_Vulkan,"Could not save DekUI settings from the settings menu");
     }
     ImGui::SetCurrentContext(state.context);
     auto& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(static_cast<float>(width), static_cast<float>(height));
-    const double now = Now();
     io.DeltaTime = static_cast<float>(std::clamp(now - state.previous, .00001, .25));
     state.previous = now;
 #ifdef __SWITCH__

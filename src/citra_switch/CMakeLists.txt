@@ -57,7 +57,7 @@ if (NOT ENABLE_VULKAN)
 endif()
 
 if (ENABLE_MM3D_PRESENTATION)
-    target_sources(citra_switch PRIVATE dekui.cpp dekui.h)
+    target_sources(citra_switch PRIVATE dekui.cpp dekui.h dekui_settings.cpp)
 endif()
 
 # oaknut_horizon_jit is pulled in transitively via oaknut

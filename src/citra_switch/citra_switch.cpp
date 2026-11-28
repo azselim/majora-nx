@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <string>
 #include <utility>
@@ -32,24 +33,34 @@ size_t __nx_heap_size = 0;
 
 namespace {
 
-namespace DekUIButton = SwitchFrontend::DekUI::Button;
-static_assert(DekUIButton::A == HidNpadButton_A && DekUIButton::B == HidNpadButton_B &&
-              DekUIButton::X == HidNpadButton_X && DekUIButton::Y == HidNpadButton_Y);
-static_assert(DekUIButton::StickL == HidNpadButton_StickL &&
-              DekUIButton::StickR == HidNpadButton_StickR);
-static_assert(DekUIButton::L == HidNpadButton_L && DekUIButton::R == HidNpadButton_R &&
-              DekUIButton::ZL == HidNpadButton_ZL && DekUIButton::ZR == HidNpadButton_ZR);
-static_assert(DekUIButton::Plus == HidNpadButton_Plus && DekUIButton::Minus == HidNpadButton_Minus);
-static_assert(DekUIButton::Left == HidNpadButton_Left && DekUIButton::Up == HidNpadButton_Up &&
-              DekUIButton::Right == HidNpadButton_Right && DekUIButton::Down == HidNpadButton_Down);
-static_assert(DekUIButton::StickLLeft == HidNpadButton_StickLLeft &&
-              DekUIButton::StickLUp == HidNpadButton_StickLUp &&
-              DekUIButton::StickLRight == HidNpadButton_StickLRight &&
-              DekUIButton::StickLDown == HidNpadButton_StickLDown);
-static_assert(DekUIButton::StickRLeft == HidNpadButton_StickRLeft &&
-              DekUIButton::StickRUp == HidNpadButton_StickRUp &&
-              DekUIButton::StickRRight == HidNpadButton_StickRRight &&
-              DekUIButton::StickRDown == HidNpadButton_StickRDown);
+// Held menu directions start repeating after kRepeatDelay, then fire every kRepeatInterval.
+constexpr u64 kMenuDirections = HidNpadButton_Up | HidNpadButton_Down | HidNpadButton_Left |
+                                HidNpadButton_Right | HidNpadButton_StickLUp |
+                                HidNpadButton_StickLDown | HidNpadButton_StickLLeft |
+                                HidNpadButton_StickLRight;
+constexpr auto kRepeatDelay = std::chrono::milliseconds{400};
+constexpr auto kRepeatInterval = std::chrono::milliseconds{60};
+
+struct MenuRepeat {
+    u64 held{};
+    std::chrono::steady_clock::time_point next{};
+};
+
+// Adds repeated presses for directions that have been held down long enough.
+u64 RepeatMenuDirections(MenuRepeat& repeat, u64 held, u64 pressed) {
+    const auto now = std::chrono::steady_clock::now();
+    const u64 directions = held & kMenuDirections;
+    if (directions != repeat.held || (pressed & kMenuDirections) != 0) {
+        repeat.held = directions;
+        repeat.next = now + kRepeatDelay;
+        return pressed;
+    }
+    if (directions == 0 || now < repeat.next) {
+        return pressed;
+    }
+    repeat.next = now + kRepeatInterval;
+    return pressed | directions;
+}
 
 constexpr std::array<std::pair<u64, SwitchFrontend::InputButton>, 16> button_map{{
     {HidNpadButton_A, SwitchFrontend::InputButton::A},
@@ -237,6 +248,7 @@ void RunGame(PadState& pad, const std::string& rom) {
     if (SwitchFrontend::BootRom(rom)) {
         u64 prev_held = 0;
         u64 prev_input = 0;
+        MenuRepeat menu_repeat;
         while (appletMainLoop()) {
             // Blocks
             SwitchFrontend::PumpKeyboard();
@@ -256,45 +268,29 @@ void RunGame(PadState& pad, const std::string& rom) {
                 SwitchFrontend::ToggleQuickMenu();
             }
 
-            bool menu_open = SwitchFrontend::IsQuickMenuOpen();
+            const bool menu_open = SwitchFrontend::IsQuickMenuOpen();
 
 #ifdef ENABLE_MM3D_PRESENTATION
-            bool dekui_owns_input = false;
-            if (menu_open || chord_edge) {
-                SwitchFrontend::DekUI::Suspend();
-            } else {
-                using SwitchFrontend::DekUI::FrameResult;
-                const FrameResult dekui = SwitchFrontend::DekUI::Update(held, prev_held, state);
-                if (dekui == FrameResult::ExitGame) {
-                    break;
-                }
-                if (dekui == FrameResult::OpenQuickMenu) {
-                    SwitchFrontend::ToggleQuickMenu();
-                    menu_open = SwitchFrontend::IsQuickMenuOpen();
-                }
-                dekui_owns_input = dekui == FrameResult::Consumed;
-            }
-#else
-            constexpr bool dekui_owns_input = false;
+            SwitchFrontend::DekUI::Update();
 #endif
 
             // While a menu is up the guest sees neutral input.
-            SwitchFrontend::UpdateInput(menu_open || chord_edge || dekui_owns_input
-                                            ? SwitchFrontend::InputState{}
-                                            : state);
+            SwitchFrontend::UpdateInput(menu_open || chord_edge ? SwitchFrontend::InputState{}
+                                                                : state);
 
             if (menu_open && !chord_edge) {
+                const u64 directions = RepeatMenuDirections(menu_repeat, held, pressed);
                 const SwitchFrontend::MenuDirections dpad = SwitchFrontend::RotateMenuDirections({
-                    .up = (pressed & HidNpadButton_Up) != 0,
-                    .down = (pressed & HidNpadButton_Down) != 0,
-                    .left = (pressed & HidNpadButton_Left) != 0,
-                    .right = (pressed & HidNpadButton_Right) != 0,
+                    .up = (directions & HidNpadButton_Up) != 0,
+                    .down = (directions & HidNpadButton_Down) != 0,
+                    .left = (directions & HidNpadButton_Left) != 0,
+                    .right = (directions & HidNpadButton_Right) != 0,
                 });
                 const SwitchFrontend::MenuDirections stick = SwitchFrontend::RotateMenuDirections({
-                    .up = (pressed & HidNpadButton_StickLUp) != 0,
-                    .down = (pressed & HidNpadButton_StickLDown) != 0,
-                    .left = (pressed & HidNpadButton_StickLLeft) != 0,
-                    .right = (pressed & HidNpadButton_StickLRight) != 0,
+                    .up = (directions & HidNpadButton_StickLUp) != 0,
+                    .down = (directions & HidNpadButton_StickLDown) != 0,
+                    .left = (directions & HidNpadButton_StickLLeft) != 0,
+                    .right = (directions & HidNpadButton_StickLRight) != 0,
                 });
                 const SwitchFrontend::QuickMenuNav nav{
                     .up = dpad.up || stick.up,
@@ -314,7 +310,7 @@ void RunGame(PadState& pad, const std::string& rom) {
                     SwitchFrontend::QuickMenuAction::ExitGame) {
                     break;
                 }
-            } else if (!menu_open && !dekui_owns_input) {
+            } else if (!menu_open) {
                 using SwitchFrontend::ButtonMask;
                 using SwitchFrontend::GetMapping;
                 using SwitchFrontend::MappableControl;

@@ -19,6 +19,7 @@ target_sources(mm3d_overlay PRIVATE prompt_layer.cpp prompt_layer.h camera_write
 target_sources(mm3d_overlay PRIVATE link_pose_capture.cpp link_pose_capture.h effect_capture.cpp effect_capture.h)
 target_sources(mm3d_overlay PRIVATE profiles.cpp profiles.h classic_saving.cpp classic_saving.h)
 target_sources(mm3d_overlay PRIVATE translation.cpp translation.h)
+target_sources(mm3d_overlay PRIVATE player_menu.cpp player_menu.h)
 if (DEKOPON)
     # Horizon has no Qt runtime; the presentation code only needs Qt Core's
     # string, JSON and file types, which qtcompat provides on top of the STL.
