@@ -27,12 +27,22 @@
 #ifndef DEKOPON_VERSION
 #define DEKOPON_VERSION "0.0.0"
 #endif
+#ifndef DEKOPON_RELEASE_REPO
+#define DEKOPON_RELEASE_REPO "PalindromicBreadLoaf/dekopon"
+#endif
+#ifndef DEKOPON_NRO_NAME
+#define DEKOPON_NRO_NAME "dekopon.nro"
+#endif
 
 namespace SwitchFrontend {
 namespace {
 
-constexpr std::string_view kReleasesApi =
-    "https://api.github.com/repos/PalindromicBreadLoaf/dekopon/releases?per_page=20";
+// Forks that publish no releases leave the repository empty to disable the updater, so it
+// never replaces them with a different build.
+constexpr std::string_view kReleaseRepo = DEKOPON_RELEASE_REPO;
+constexpr std::string_view kNroName = DEKOPON_NRO_NAME;
+const std::string kReleasesApi =
+    "https://api.github.com/repos/" + std::string{kReleaseRepo} + "/releases?per_page=20";
 constexpr std::string_view kUserAgent = "Dekopon-Updater/" DEKOPON_VERSION;
 constexpr long kConnectTimeoutSeconds = 15;
 constexpr long kRequestTimeoutSeconds = 30;
@@ -296,7 +306,7 @@ std::optional<UpdateRelease> ParseRelease(const nlohmann::json& release) try {
         return std::nullopt;
     }
     for (const auto& asset : *assets_it) {
-        if (!asset.is_object() || asset.value("name", "") != "dekopon.nro") {
+        if (!asset.is_object() || asset.value("name", "") != kNroName) {
             continue;
         }
         out.download_url = asset.value("browser_download_url", "");
@@ -406,6 +416,10 @@ int CompareReleaseVersions(const std::string& lhs, const std::string& rhs) {
 
 UpdateCheckResult CheckForUpdate(UpdateChannel channel, const std::atomic<bool>* cancel) {
     UpdateCheckResult result;
+    if (kReleaseRepo.empty()) {
+        result.error = "This build has no update channel. Download new releases manually.";
+        return result;
+    }
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
         result.error = "Couldn't initialize network services.";
         return result;
@@ -448,7 +462,7 @@ UpdateCheckResult CheckForUpdate(UpdateChannel channel, const std::atomic<bool>*
     curl_global_cleanup();
 
     if (!newest) {
-        result.error = "No compatible dekopon.nro release was found.";
+        result.error = "No compatible " + std::string{kNroName} + " release was found.";
         return result;
     }
     if (CompareReleaseVersions(newest->tag, CurrentVersion()) <= 0) {

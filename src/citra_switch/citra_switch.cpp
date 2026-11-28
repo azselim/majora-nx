@@ -12,6 +12,9 @@
 #include "citra_switch/applets/swkbd.h"
 #include "citra_switch/updater.h"
 #include "citra_switch/config.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "citra_switch/dekui.h"
+#endif
 #include "citra_switch/input.h"
 #include "citra_switch/menu.h"
 #include "citra_switch/overlay_menu.h"
@@ -234,11 +237,32 @@ void RunGame(PadState& pad, const std::string& rom) {
                 SwitchFrontend::ToggleQuickMenu();
             }
 
-            const bool menu_open = SwitchFrontend::IsQuickMenuOpen();
+            bool menu_open = SwitchFrontend::IsQuickMenuOpen();
 
-            // While the menu is up the guest sees neutral input.
-            SwitchFrontend::UpdateInput(menu_open || chord_edge ? SwitchFrontend::InputState{}
-                                                                : state);
+#ifdef ENABLE_MM3D_PRESENTATION
+            bool dekui_owns_input = false;
+            if (menu_open || chord_edge) {
+                SwitchFrontend::DekUI::Suspend();
+            } else {
+                using SwitchFrontend::DekUI::FrameResult;
+                const FrameResult dekui = SwitchFrontend::DekUI::Update(held, prev_held, state);
+                if (dekui == FrameResult::ExitGame) {
+                    break;
+                }
+                if (dekui == FrameResult::OpenQuickMenu) {
+                    SwitchFrontend::ToggleQuickMenu();
+                    menu_open = SwitchFrontend::IsQuickMenuOpen();
+                }
+                dekui_owns_input = dekui == FrameResult::Consumed;
+            }
+#else
+            constexpr bool dekui_owns_input = false;
+#endif
+
+            // While a menu is up the guest sees neutral input.
+            SwitchFrontend::UpdateInput(menu_open || chord_edge || dekui_owns_input
+                                            ? SwitchFrontend::InputState{}
+                                            : state);
 
             if (menu_open && !chord_edge) {
                 const SwitchFrontend::MenuDirections dpad = SwitchFrontend::RotateMenuDirections({
@@ -271,7 +295,7 @@ void RunGame(PadState& pad, const std::string& rom) {
                     SwitchFrontend::QuickMenuAction::ExitGame) {
                     break;
                 }
-            } else if (!menu_open) {
+            } else if (!menu_open && !dekui_owns_input) {
                 using SwitchFrontend::ButtonMask;
                 using SwitchFrontend::GetMapping;
                 using SwitchFrontend::MappableControl;
@@ -347,7 +371,8 @@ int main(int argc, char* argv[]) {
 
     // Resolve SD-card dirs and create folders/files if not present
     const int launch_count = SwitchFrontend::Bootstrap();
-    std::printf("FS & logging up (launch #%d). Logs are located at sdmc:/switch/dekopon/log/\n",
+    std::printf("FS & logging up (launch #%d). Logs are located at sdmc:/switch/" DEKOPON_SD_DIR
+                "/log/\n",
                 launch_count);
 
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);

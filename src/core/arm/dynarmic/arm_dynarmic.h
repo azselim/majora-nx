@@ -80,7 +80,9 @@ private:
 #ifdef ENABLE_MM3D_PRESENTATION
     void UpdateCameraTraceMode();
     bool camera_tracing = false;
-    std::map<std::shared_ptr<Memory::PageTable>, std::unique_ptr<Dynarmic::A32::Jit>> camera_other_jits;
+    std::map<std::weak_ptr<Memory::PageTable>, std::unique_ptr<Dynarmic::A32::Jit>,
+             std::owner_less<>>
+        camera_other_jits;
 #endif
     u32 fpexc = 0;
     CP15State cp15_state;

@@ -56,6 +56,10 @@ if (NOT ENABLE_VULKAN)
     target_sources(citra_switch PRIVATE horizon_libc_compat.cpp)
 endif()
 
+if (ENABLE_MM3D_PRESENTATION)
+    target_sources(citra_switch PRIVATE dekui.cpp dekui.h)
+endif()
+
 # oaknut_horizon_jit is pulled in transitively via oaknut
 target_link_libraries(citra_switch PRIVATE citra_core citra_common inih usbhsfs)
 
@@ -73,7 +77,19 @@ find_path(SWITCH_CURL_INCLUDE_DIR curl/curl.h REQUIRED)
 find_library(SWITCH_CURL curl REQUIRED)
 target_include_directories(citra_switch PRIVATE ${SWITCH_FREETYPE_INCLUDE_DIR})
 target_include_directories(citra_switch PRIVATE ${SWITCH_CURL_INCLUDE_DIR})
-target_compile_definitions(citra_switch PRIVATE CURL_STATICLIB DEKOPON_VERSION="${DEKOPON_VERSION}")
+if (ENABLE_MM3D_PRESENTATION)
+    set(DEKOPON_APP_NAME "Dekopon-DekUI")
+    set(DEKOPON_APP_AUTHOR "Azahar Team, PalindromicBreadLoaf \& DekUI contributors")
+    set(DEKOPON_NRO_NAME "dekopon-dekui.nro")
+    set(DEKOPON_RELEASE_REPO "" CACHE STRING "GitHub owner/repo the in-app updater checks (empty disables it)")
+else()
+    set(DEKOPON_APP_NAME "Dekopon")
+    set(DEKOPON_APP_AUTHOR "Azahar Team \& PalindromicBreadLoaf")
+    set(DEKOPON_NRO_NAME "dekopon.nro")
+    set(DEKOPON_RELEASE_REPO "PalindromicBreadLoaf/dekopon" CACHE STRING "GitHub owner/repo the in-app updater checks (empty disables it)")
+endif()
+target_compile_definitions(citra_switch PRIVATE CURL_STATICLIB DEKOPON_VERSION="${DEKOPON_VERSION}"
+    DEKOPON_RELEASE_REPO="${DEKOPON_RELEASE_REPO}" DEKOPON_NRO_NAME="${DEKOPON_NRO_NAME}")
 # Order matters for the static newlib link: freetype -> png -> bz2 -> z.
 target_link_libraries(citra_switch PRIVATE
     ${SWITCH_FREETYPE} ${SWITCH_PNG} ${SWITCH_BZ2} ${SWITCH_ZLIB}
@@ -107,8 +123,8 @@ if (ENABLE_VULKAN)
 endif()
 
 nx_generate_nacp(OUTPUT dekopon.nacp
-    NAME "Dekopon"
-    AUTHOR "Azahar Team \& PalindromicBreadLoaf"
+    NAME "${DEKOPON_APP_NAME}"
+    AUTHOR "${DEKOPON_APP_AUTHOR}"
     VERSION "${DEKOPON_VERSION}"
 )
 
@@ -149,14 +165,14 @@ if (ENABLE_DEKO3D)
     set_property(TARGET dekopon_romfs APPEND PROPERTY DKP_ASSET_FILES ${DK_DKSH_FILES})
 
     nx_create_nro(citra_switch
-        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nro"
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${DEKOPON_NRO_NAME}"
         NACP "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nacp"
         ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg"
         ROMFS dekopon_romfs
     )
 else()
     nx_create_nro(citra_switch
-        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nro"
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${DEKOPON_NRO_NAME}"
         NACP "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nacp"
         ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg"
     )

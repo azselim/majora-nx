@@ -10,11 +10,8 @@ from build_release_assets import RESOURCES
 from setup_game_folder import setup, validate
 
 
-def prepare(root, rom, patch=None, exheader=None, hud=None, in_place=False, upgrade_existing=False):
-    if (root/'user').exists() and not upgrade_existing:
-        raise ValueError('This folder already has user data. Choose a fresh application folder; existing saves will not be replaced.')
-    if not rom.is_file(): raise ValueError('Select your decrypted game file (.cci or .3ds).')
-    validate(rom)
+def select_restoration(patch=None, exheader=None, hud=None):
+    """Return the verified Restoration/HUD inputs keyed by their staged relative path."""
     bundled = RESOURCES/'project-restoration'
     patch = patch if patch is not None else bundled/'code.bps'
     exheader = exheader if exheader is not None else bundled/'exheader.bin'
@@ -32,10 +29,23 @@ def prepare(root, rom, patch=None, exheader=None, hud=None, in_place=False, upgr
         if not path.is_file(): raise ValueError(f'Required {path.name} is missing. Extract the complete Dekui package again.')
         if hashlib.sha256(path.read_bytes()).hexdigest() != entry['input_sha256']:
             raise ValueError(f'{path.name} is not the supported version. Use the matching Restoration v110 standard-aiming patch and original HD HUD files, not already modified layouts.')
+    return selected
+
+
+def stage_restoration(selected, restoration):
+    for name,path in selected.items():
+        target=restoration/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(path,target)
+
+
+def prepare(root, rom, patch=None, exheader=None, hud=None, in_place=False, upgrade_existing=False):
+    if (root/'user').exists() and not upgrade_existing:
+        raise ValueError('This folder already has user data. Choose a fresh application folder; existing saves will not be replaced.')
+    if not rom.is_file(): raise ValueError('Select your decrypted game file (.cci or .3ds).')
+    validate(rom)
+    selected = select_restoration(patch, exheader, hud)
     with tempfile.TemporaryDirectory(prefix='.mm3d-inputs-',dir=root) as tmp:
         restoration=Path(tmp)
-        for name,path in selected.items():
-            target=restoration/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(path,target)
+        stage_restoration(selected, restoration)
         if (root/'user').exists():
             from upgrade_game_resources import upgrade
             return upgrade(root,rom,restoration)

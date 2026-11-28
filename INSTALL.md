@@ -1,63 +1,49 @@
-# Installation
+# Installation (Nintendo Switch)
 
 ## What you need
 
-A supported decrypted USA v1.1 game-card dump in `.cci` or `.3ds` format, from a card with v1.1 preinstalled. The filename can be anything. Keep exactly one game file beside the application; multiple candidates or unsupported files block startup.
+- A Switch running homebrew (Atmosphère), with the Dekopon-DekUI `.nro`.
+- A decrypted Majora's Mask 3D **USA v1.1** game-card dump in `.cci` or `.3ds` format, from a card with v1.1 preinstalled.
+- A PC with Python 3.9 or newer for the one-time setup step. Horizon cannot run the desktop setup helper, so the game resources are built on the PC.
 
-Project Restoration and the required HUD layouts are included. Optional custom texture packs are separate.
+Project Restoration and the required HUD layouts are included in this repository. Optional custom texture packs are separate.
 
-## Windows
+## 1. Prepare the SD card on a PC
 
-1. Extract `Dekui-1.0.0-beta.2-Windows-x64.zip` into a writable location and open the `dekui` folder.
-2. Keep `Dekui.exe`, its DLLs, and the `plugins`, `tools`, `resources`, and `runtime` folders together.
-3. Put your game beside `Dekui.exe`, then open it.
-
-Windows 10/11 x64 and a Vulkan-capable graphics driver are required. Python is bundled privately for setup; you do not need to install it or modify PATH. The application is unsigned.
-
-## Linux
-
-1. Extract `Dekui-1.0.0-beta.2-Linux-x86_64.tar.gz` and open the `dekui` folder. If downloading a build artifact from Actions, extract its outer ZIP first.
-2. Put the extracted folder somewhere writable under your home directory. Keep `Dekui.AppImage`, `tools`, and `resources` together.
-3. Put your game beside `Dekui.AppImage` and make the AppImage executable if needed.
-4. Launch `Dekui.AppImage`.
-
-Python 3.9 or newer and a Vulkan-capable graphics driver are required.
-
-If FUSE is unavailable, launch from a terminal with:
+From a checkout of this repository (or the `tools` and `resources` folders of a release):
 
 ```sh
-APPIMAGE_EXTRACT_AND_RUN=1 ./Dekui.AppImage
+python3 tools/mm3d/prepare_switch_release.py --rom /path/to/mm3d.cci --output /path/to/sd-card
 ```
 
-## macOS (Apple Silicon)
+`--output` can be the SD card itself or any folder whose contents you then copy to the SD card root. The script:
 
-1. Extract `Dekui-1.0.0-beta.2-macOS-arm64.zip`. If downloading a build artifact from Actions, extract its outer ZIP first.
-2. Move the entire `dekui` folder with Finder to a writable location, such as Documents. Keep `Dekui.app`, `tools`, and `resources` together; do not move only the app.
-3. Put your game beside `Dekui.app`, then open it.
-4. If macOS blocks the app because the developer cannot be verified, open **System Settings → Privacy & Security → Open Anyway**, then confirm **Open**.
+- checks that the game is the supported USA v1.1 dump;
+- builds the Restoration/HD HUD mod in `switch/dekopon-dekui/load/mods/0004000000125500/`;
+- extracts the original layouts DekUI needs to `switch/dekopon-dekui/setup/original/`;
+- installs default DekUI settings in `switch/dekopon-dekui/config/mm3d-local/` (existing settings are kept);
+- copies the game to `switch/dekopon-dekui/roms/mm3d.cci` (skip with `--skip-rom` if it is already there).
 
-An Apple Silicon Mac (M1 or newer) running macOS 13.4 or newer is required. This package does not support Intel Macs. Python and app dependencies are bundled; Homebrew and developer tools are not required. The app is ad-hoc signed and is not Apple-notarized.
+Re-run the script after updating Dekopon-DekUI so the game resources match the new release. It replaces only the mod and setup files; saves and settings are untouched.
 
-If the app cannot find its adjacent files after downloading, quit it, move the entire extracted folder with Finder, and reopen it.
+## 2. Install the app
 
-## First launch and later launches
+Copy `dekopon-dekui.nro` to `sdmc:/switch/` (or any folder the Homebrew Menu scans) and launch it. Dekopon-DekUI keeps its data in `sdmc:/switch/dekopon-dekui/`, separate from a regular Dekopon install, so the two can be used side by side.
 
-First launch silently checks the game and builds the required mod files in `user/` before opening the game. Allow extra time on first launch. There are no file-selection forms or preparation progress windows; an error is shown if setup cannot finish.
+Launch the game from the library. On first boot Majora's Mask 3D starts in the single-screen layout. To change the layout permanently, save a per-game configuration from the quick menu.
 
-The game stays in place; setup does not move or duplicate it. Later launches use the prepared files. Keep the game in the application folder: missing or unsupported games block gameplay. Older installations using `game/mm3d.cci` remain supported.
+## Controls
 
-## Settings
+- **L + R + Minus**: open or close the DekUI settings (General, Graphics, HUD, Difficulty, Restoration, QOL, Audio, Controls, About). Navigate with the D-pad or left stick, **A** to select, **B** to go back, **L/R** to switch tabs, **+** to close. In handheld mode you can also use the touchscreen.
+- **+ and -**: Dekopon's quick menu (save states, layouts, remapping, cheats). **Configure controller** in the DekUI Controls tab opens this menu.
+- **ZR + SELECT** (Minus), or a left-stick click if enabled, hides or shows the minimap during gameplay.
 
-Press **F1** (or **Fn–F1** on a Mac using media keys) for General, Graphics, HUD, Difficulty, Restoration, QOL, Audio, Controls, and About. Game touchscreen input is disabled. Controller and keyboard mappings can be changed under Controls.
+Game touchscreen input is disabled while DekUI's single-screen presentation is active.
 
-Fullscreen defaults to **F11** on Windows/Linux and **Control–Command–F** on macOS. Change the shortcut under **Controls → Fullscreen shortcut**. **Esc** leaves fullscreen. New profiles start fullscreen; your chosen windowed/fullscreen mode is remembered for later launches.
+## Translations
 
-Hold **ZR** and press **SELECT** during gameplay to hide or show the minimap. The full map remains available from the inventory Map tab.
-
-For an optional texture pack, use **Graphics → Open texture folder**, install a compatible pack, enable **Use custom textures**, and restart Dekui.
+To import a fan translation, copy its translated `romfs` folder to `sdmc:/switch/dekopon-dekui/dekui/translation/romfs`, then choose **Import translation folder** in the DekUI QOL tab and restart the game.
 
 ## Updates and saves
 
-Back up `user/` before updating. Preserve your game and the entire `user/` folder, including saves. Replace application files with the complete new package; keep its runtime and resource folders together.
-
-Setup refuses to overwrite existing user data. If setup reports an incomplete or incompatible installation, preserve that folder and try a fresh application folder. Do not delete saves to troubleshoot.
+Back up `sdmc:/switch/dekopon-dekui/` before updating. The in-app updater is disabled in this build so it can never replace Dekopon-DekUI with a regular Dekopon release; download new releases manually.

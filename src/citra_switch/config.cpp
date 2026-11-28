@@ -31,9 +31,9 @@
 
 namespace {
 
-constexpr const char* kDefaultUserDir = "sdmc:/switch/dekopon/";
+constexpr const char* kDefaultUserDir = "sdmc:/switch/" DEKOPON_SD_DIR "/";
 
-constexpr const char* kUserDirPointer = "sdmc:/switch/dekopon/user_dir.txt";
+constexpr const char* kUserDirPointer = "sdmc:/switch/" DEKOPON_SD_DIR "/user_dir.txt";
 
 std::string WithTrailingSlash(std::string path) {
     if (!path.empty() && path.back() != '/') {

@@ -1,4 +1,4 @@
-<h1 align="center">Dekopon</h1>
+<h1 align="center">Dekopon-DekUI</h1>
 
 <p align="center">
   <img src="docs/dekopon_square.webp" alt="Dekopon logo" width="220">
@@ -6,7 +6,18 @@
 
 <p align="center"><sub>Logo by <a href="https://stickymangorice.com/">StickyMangoRice</a></sub></p>
 
-<b>Dekopon</b> is an open-source 3DS emulator for the Nintendo Switch based on Azahar.
+<b>Dekopon-DekUI</b> is a Nintendo Switch port of [DekUI](https://github.com/tgacquin/mm3d-dekui), built on
+<b>Dekopon</b>, the open-source 3DS emulator for the Nintendo Switch based on Azahar. It turns
+The Legend of Zelda: Majora's Mask 3D (USA v1.1) into an enhanced single-screen game:
+
+- A widescreen single-screen view, with the touchscreen HUD rebuilt around the top screen
+- 60fps camera and animation interpolation, presenting two frames per game frame
+- Project Restoration and HD HUD layouts, set up from a PC in one step
+- DekUI's player settings (HUD, difficulty, restoration, QOL, audio) on **L + R + Minus**, usable with
+  the controller or the touchscreen
+
+Other games run as they do on Dekopon, without the DekUI enhancements. See [INSTALL.md](INSTALL.md) to
+set up the game and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for current limitations.
 
 The Azahar base currently in use is Azahar 2126.1.1
 
@@ -45,7 +56,6 @@ Other features include:
 - Save management
 - Save states
 - Per-game options
-- Frame generation via LSFG
 - And other things I'm probably forgetting.
 
 Features currently in the pipeline are:
@@ -56,27 +66,27 @@ Feel free to request more features, but do note they may or may not be implement
 
 # Installation
 
-Installation is as simple as downloading the release nro from the [releases](https://github.com/PalindromicBreadLoaf/dekopon/releases) page
-and copying it to your SD card in your standard homebrew location (probably /switch).
+Majora's Mask 3D needs a one-time setup step on a PC; follow [INSTALL.md](INSTALL.md). Then copy
+`dekopon-dekui.nro` to your SD card in your standard homebrew location (probably /switch).
 
-Your legally acquired ROMs go in `/switch/dekopon/roms/`
+Your legally acquired ROMs go in `/switch/dekopon-dekui/roms/`
 (This can be changed in settings)
 
 # Cheats, mods and texture packs
 
 All three use the same folder layout as desktop Azahar/Citra, rooted at the dekopon directory on
-your SD card (`/switch/dekopon/` by default). In every path below, `<TITLE_ID>` is the game's Title ID
+your SD card (`/switch/dekopon-dekui/` by default). In every path below, `<TITLE_ID>` is the game's Title ID
 in uppercase (e.g. `00040000000EC800`). If you have changed the default path, please reflect that in any of the directories below.
 
 ## Cheats
 
-- Put a cheat file at `/switch/dekopon/cheats/<TITLE_ID>.txt`. The format is the standard Gateway / Action Replay format.
+- Put a cheat file at `/switch/dekopon-dekui/cheats/<TITLE_ID>.txt`. The format is the standard Gateway / Action Replay format.
 - Open the in-game menu (`+` and `-`) to switch individual cheats on and off while the game runs.
   Your choices are written back to the cheat file, so they persist across launches.
 
 ## Mods
 
-Place mod files under `/switch/dekopon/load/mods/<TITLE_ID>/`:
+Place mod files under `/switch/dekopon-dekui/load/mods/<TITLE_ID>/`:
 
 Mods are applied when the game boots.
 
@@ -85,7 +95,7 @@ Currently, selecting a mod from a list is not supported. Be sure that the folder
 
 ## Texture packs
 
-- Loading: drop a pack in `/switch/dekopon/load/textures/<TITLE_ID>/`, then enable
+- Loading: drop a pack in `/switch/dekopon-dekui/load/textures/<TITLE_ID>/`, then enable
   **Custom Textures** in the in-game menu (`+` and `-`). This toggle applies immediately and is
   remembered. For large packs, `preload_textures = true` loads the whole pack at boot to avoid 
   in-game hitching, at the cost of more memory. This may run you out of RAM depending on the texture pack size.
@@ -93,7 +103,7 @@ Currently, selecting a mod from a list is not supported. Be sure that the folder
   Also, note that you may run into a crash trying to use too many custom textures and higher resolutions than 1x. There are
   some safeguards in place to prevent crashes, but it may still happen.
 - Dumping): set `dump_textures = true` in the `[Utility]` config section. Textures
-  the game uses are written to `/switch/dekopon/dump/textures/<TITLE_ID>/`. This setting takes
+  the game uses are written to `/switch/dekopon-dekui/dump/textures/<TITLE_ID>/`. This setting takes
   effect on the next launch. (You should also really just do this on PC. Performance will be degraded
   using this option.)
 
@@ -134,6 +144,10 @@ boot so it's okay to be swapped around constantly.
 
 # Updating
 
+The in-app updater is disabled in Dekopon-DekUI builds so it can never replace this build with a regular
+Dekopon release; download new releases manually. Builds configured with `-DDEKOPON_RELEASE_REPO=owner/repo`
+check that repository instead. Upstream Dekopon's updater works as follows.
+
 Dekopon can update itself. This is found under **Settings > General**.
 
 - **Check for Updates** asks GitHub what the newest release is and offers to install it, or
@@ -148,9 +162,12 @@ Obviously, this needs a working internet connection.
 
 # LSFG
 
+LSFG is not built into Dekopon-DekUI: DekUI's 60fps interpolation paces its own frames. Building with
+`-DENABLE_MM3D_PRESENTATION=OFF` restores upstream Dekopon, including LSFG.
+
 2/3/4x frame generation is supported via LSFG. You must supply your own Lossless.dll downloaded from
 [Steam](https://store.steampowered.com/app/993090/Lossless_Scaling/) to use this feature. Lossless.dll
-should be placed in `sdmc:/switch/dekopon/lsfg/Lossless.dll`. The settings UI (Under Settings > Graphics >
+should be placed in `sdmc:/switch/dekopon-dekui/lsfg/Lossless.dll`. The settings UI (Under Settings > Graphics >
 Frame Generation) will tell you if the file was detected. This has a very large GPU performance impact 
 (much more than increase render resolution), so expect to have to overclock the GPU to get good results
 out of it. I found that 2x is possible in handheld at 460MHz with 25% flow scale. Mess around with the 
@@ -209,8 +226,8 @@ switch-mesa if so desired.
 
 ## 1. Clone the repository
 ```shell
-git clone --recursive https://github.com/PalindromicBreadLoaf/dekopon.git
-cd dekopon
+git clone --recursive <this repository>
+cd dekopon-dekui
 ```
 
 ## 2. Build NXVK
@@ -233,7 +250,10 @@ cmake -S . -B build/switch \
 cmake --build build/switch --target citra_switch_nro -j$(nproc)
 ```
 
-The output nro should be located in build/switch/src/citra_switch/dekopon.nro
+The output nro should be located in build/switch/src/citra_switch/dekopon-dekui.nro
+
+DekUI presentation (`ENABLE_MM3D_PRESENTATION`) is on by default for Switch builds. It replaces Qt with the
+standard-library shim in `src/mm3d/qtcompat`, so no Qt packages are needed.
 
 # How can I contribute?
 

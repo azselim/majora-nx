@@ -15,10 +15,21 @@ target_sources(mm3d_overlay PRIVATE prompt_layer.cpp prompt_layer.h camera_write
 target_sources(mm3d_overlay PRIVATE link_pose_capture.cpp link_pose_capture.h effect_capture.cpp effect_capture.h)
 target_sources(mm3d_overlay PRIVATE profiles.cpp profiles.h classic_saving.cpp classic_saving.h)
 target_sources(mm3d_overlay PRIVATE translation.cpp translation.h)
-target_link_libraries(mm3d_overlay PUBLIC mm3d_imgui PRIVATE citra_common Qt6::Core nihstro-headers)
+if (DEKOPON)
+    # Horizon has no Qt runtime; the presentation code only needs Qt Core's
+    # string, JSON and file types, which qtcompat provides on top of the STL.
+    add_library(mm3d_qtcompat STATIC qtcompat/qtcompat.cpp qtcompat/qtcompat.h)
+    target_include_directories(mm3d_qtcompat SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/qtcompat")
+    target_link_libraries(mm3d_qtcompat PUBLIC json-headers)
+    set(MM3D_QT_CORE mm3d_qtcompat)
+else()
+    set(MM3D_QT_CORE Qt6::Core)
+endif()
 
-if (ANDROID)
-    # Desktop test executables and window fixtures do not belong in the APK.
+target_link_libraries(mm3d_overlay PUBLIC mm3d_imgui PRIVATE citra_common ${MM3D_QT_CORE} nihstro-headers)
+
+if (ANDROID OR DEKOPON)
+    # Desktop test executables and window fixtures do not belong in the APK or NRO.
     return()
 endif()
 

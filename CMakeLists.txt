@@ -163,16 +163,11 @@ option(ENABLE_SSE42 "Enable SSE4.2 optimizations on x86_64" ON)
 option(ENABLE_DEVELOPER_OPTIONS "Enable functionality targeted at emulator developers" OFF)
 
 option(ENABLE_MM3D_GAME_FOLDER "Require verified game/mm3d.cci and isolated portable MM3D setup" OFF)
-option(ENABLE_MM3D_PRESENTATION "Build the dedicated MM3D Vulkan developer presentation slice" OFF)
-if (ENABLE_MM3D_PRESENTATION)
-    if ((NOT ENABLE_QT AND NOT ANDROID) OR NOT ENABLE_VULKAN OR ENABLE_LIBRETRO)
-        message(FATAL_ERROR "MM3D presentation requires Vulkan and a Qt or Android frontend (not libretro)")
-    endif()
-endif()
+option(ENABLE_MM3D_PRESENTATION "Build the dedicated MM3D Vulkan developer presentation slice" ${DEKOPON})
 
 if (ENABLE_MM3D_GAME_FOLDER)
-    if (ANDROID)
-        message(FATAL_ERROR "Desktop game-folder setup is not supported on Android; use Android storage/setup instead")
+    if (ANDROID OR DEKOPON)
+        message(FATAL_ERROR "Desktop game-folder setup is not supported on Android or Switch; use platform storage/setup instead")
     endif()
     if (NOT ENABLE_MM3D_PRESENTATION)
         message(FATAL_ERROR "Game-folder mode requires ENABLE_MM3D_PRESENTATION")
@@ -257,8 +252,27 @@ if (DEKOPON)
     add_definitions(-D__SWITCH__)
 endif()
 
+if (ENABLE_MM3D_PRESENTATION)
+    if ((NOT ENABLE_QT AND NOT ANDROID AND NOT DEKOPON) OR NOT ENABLE_VULKAN OR ENABLE_LIBRETRO)
+        message(FATAL_ERROR "MM3D presentation requires Vulkan and a Qt, Android or Switch frontend (not libretro)")
+    endif()
+endif()
+
+if (DEKOPON)
+    # Folder under sdmc:/switch/ holding config, saves and logs. DekUI builds keep their own so
+    # they can sit beside a regular Dekopon install.
+    if (ENABLE_MM3D_PRESENTATION)
+        set(DEKOPON_SD_DIR "dekopon-dekui")
+    else()
+        set(DEKOPON_SD_DIR "dekopon")
+    endif()
+    add_compile_definitions(DEKOPON_SD_DIR="${DEKOPON_SD_DIR}")
+endif()
+
 # Frame generation borrows Lossless Scaling's interpolation chain.
-CMAKE_DEPENDENT_OPTION(ENABLE_LSFG "Enables LSFG frame generation" ON "DEKOPON AND ENABLE_VULKAN" OFF)
+# MM3D presentation paces its own 60fps midpoint frames, which LSFG would double-present.
+CMAKE_DEPENDENT_OPTION(ENABLE_LSFG "Enables LSFG frame generation" ON
+    "DEKOPON AND ENABLE_VULKAN AND NOT ENABLE_MM3D_PRESENTATION" OFF)
 
 # Pass the following values to C++ land
 if (ENABLE_QT)

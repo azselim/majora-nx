@@ -85,7 +85,7 @@
 namespace MM3D {
 namespace {
 // Only presentation.json settings are snapshotted; installed ROM overrides are separate.
-QString SettingsBackupPath(const QString& directory,const QString& kind) {
+[[maybe_unused]] QString SettingsBackupPath(const QString& directory,const QString& kind) {
     const QString folder=directory+"settings-backups/";
     if(!QDir().mkpath(folder))return {};
     return folder+QDateTime::currentDateTimeUtc().toString("yyyy-MM-dd_HH-mm-ss-zzz")+
@@ -242,7 +242,7 @@ bool Pointer(float x, float y, int button, bool down) {
         input.push_back({x, y, button, down});
     return consumed;
 }
-static bool EditTransform(Profiles::Profile& p) {
+[[maybe_unused]] static bool EditTransform(Profiles::Profile& p) {
     bool changed = ImGui::SliderFloat("Scale", &p.scale, .1f, 2.f, "%.2fx");
     changed |= ImGui::SliderFloat("Position X", &p.x, -.5f, .5f, "%.3f");
     changed |= ImGui::SliderFloat("Position Y", &p.y, -.5f, .5f, "%.3f");
@@ -268,7 +268,7 @@ static void AtlasImage(ImTextureID texture, ImVec2 size, ImVec2 uv0, ImVec2 uv1)
             ((int(x/12)+int(y/12))%2) ? IM_COL32(95,95,95,255) : IM_COL32(55,55,55,255));
     ImGui::Image(texture,size,uv0,uv1);
 }
-static void EditAtlasGrid(Profiles::Profile::AtlasGrid& grid, ImTextureID texture, float& zoom,
+[[maybe_unused]] static void EditAtlasGrid(Profiles::Profile::AtlasGrid& grid, ImTextureID texture, float& zoom,
                           const Textures::Thumbnail& detail) {
     static int selection_mode=1;
     static ImVec2 rectangle_start;
@@ -481,6 +481,11 @@ Overlay::Overlay(const Vulkan::Instance& instance, vk::Format format, unsigned i
     ImGui::SetCurrentContext(state.context);
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().LogFilename = nullptr;
+#ifdef __SWITCH__
+    // The frontend feeds Joy-Con/Pro Controller state as ImGuiKey_Gamepad* events.
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_HasGamepad;
+#endif
     ImGui::StyleColorsDark();
     state.base_style=ImGui::GetStyle();
     const auto loader = [](const char* name, void* data) -> PFN_vkVoidFunction {
@@ -519,7 +524,7 @@ Overlay::Overlay(const Vulkan::Instance& instance, vk::Format format, unsigned i
     state.directory = QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir)) + "mm3d-local/";
 #endif
     if(state.settings.Load(state.directory + "presentation.json")) {
-#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(__ANDROID__)
+#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(MM3D_PLAYER_ONLY)
         const auto backup=SettingsBackupPath(state.directory,"startup");
         if(backup.isEmpty()||!QFile::copy(state.directory+"presentation.json",backup))
             state.status="Automatic settings backup FAILED";
@@ -596,10 +601,16 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
     const double now = Now();
     io.DeltaTime = static_cast<float>(std::clamp(now - state.previous, .00001, .25));
     state.previous = now;
-    io.FontGlobalScale = state.settings.scale;
+#ifdef __SWITCH__
+    // Read from arm's length on a 720p handheld panel or a docked 1080p TV.
+    const float display_scale = state.settings.scale * 1.4f * std::clamp(float(height) / 720.f, 1.f, 3.f);
+#else
+    const float display_scale = state.settings.scale;
+#endif
+    io.FontGlobalScale = display_scale;
     // Always scale from the original style so repeated adjustments do not drift.
     ImGui::GetStyle()=state.base_style;
-    ImGui::GetStyle().ScaleAllSizes(state.settings.scale);
+    ImGui::GetStyle().ScaleAllSizes(display_scale);
     {
         std::scoped_lock lock{input_mutex};
         for (const auto& event : input) {
@@ -621,7 +632,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
     }
     ImGui_ImplVulkan_NewFrame();
     ImGui::NewFrame();
-#ifndef __ANDROID__
+#ifndef MM3D_PLAYER_ONLY
     if(PlayerSettings::startup_hint_requested.exchange(false) && !state.startup_hint_shown) {
         state.startup_hint_shown=true;
         if(state.settings.show_startup_settings_hint)state.startup_hint_start=now;
@@ -650,7 +661,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
         ImGui::Begin("Performance",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoInputs);
         ImGui::Text("%.1f FPS",state.timing.guest_fps);ImGui::End();
     }
-    #if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(__ANDROID__)
+    #if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(MM3D_PLAYER_ONLY)
     if (state.settings.indicator&&!PlayerOverlay()) {
         const auto label = std::string("MM3D DEV | #") +
             std::to_string(state.timing.host_frames + 1) + " | F1";
@@ -666,7 +677,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
     }
     #endif
     if (overlay_visible.load()) {
-        const float ui_scale=state.settings.scale;
+        const float ui_scale=display_scale;
         const ImVec2 size{std::min(850.f*ui_scale,float(width)),std::min(680.f*ui_scale,float(height))};
         const auto sizing=state.resize_settings_window?ImGuiCond_Always:ImGuiCond_FirstUseEver;
         ImGui::SetNextWindowPos({std::min(20.f,std::max(0.f,float(width)-size.x)),
@@ -675,7 +686,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
         ImGui::SetNextWindowSizeConstraints({std::min(300.f*ui_scale,float(width)),
             std::min(200.f*ui_scale,float(height))},{float(width),float(height)});
         state.resize_settings_window=false;
-#if defined(__ANDROID__)
+#if defined(MM3D_PLAYER_ONLY)
         ImGui::Begin("Dekui settings");
 #elif defined(ENABLE_MM3D_GAME_FOLDER)
         ImGui::Begin("Dekui settings (F1)");
@@ -719,7 +730,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
             hover_help(text);
         };
         const auto startup_hint_control=[&]() {
-#ifndef __ANDROID__
+#ifndef MM3D_PLAYER_ONLY
             if(ImGui::Checkbox("Show F1 settings hint",&state.settings.show_startup_settings_hint))
                 state.status=state.settings.Save(state.directory+"presentation.json")?"Settings hint saved":"Settings hint save FAILED";
 #endif
@@ -773,7 +784,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                     "Photo setting saved. Restart the game to apply.":"Photo setting save FAILED";
             }
         };
-#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(__ANDROID__)
+#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(MM3D_PLAYER_ONLY)
         const auto depth_of_field_control = [&]() {
             auto& o=state.settings.depth_of_field;
             bool changed=ImGui::Checkbox("Depth of field",&o.enabled);
@@ -1114,8 +1125,8 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                 FastTime::enabled.store(state.settings.fast_time);
                 state.status=state.settings.Save(state.directory+"presentation.json")?"Difficulty saved":"Difficulty save FAILED";}
         };
-        const auto cheats_controls=[&] {
-#ifndef __ANDROID__
+        [[maybe_unused]] const auto cheats_controls=[&] {
+#ifndef MM3D_PLAYER_ONLY
             ImGui::TextWrapped("NOTE: Some cheats may not work with DekUI");
             if(ImGui::Button("Open Azahar cheats"))PlayerSettings::open_cheats.store(true);
             ImGui::Separator();
@@ -1247,7 +1258,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
                 if(ImGui::Checkbox("Use custom textures",&custom))set_textures.store(custom);
                 if(ImGui::IsItemHovered())
                     ImGui::SetTooltip("Load a compatible texture pack from your texture folder.\nRestart Dekui after adding or replacing texture files.");
-#ifndef __ANDROID__
+#ifndef MM3D_PLAYER_ONLY
                 if(ImGui::Button("Open texture folder"))open_textures.store(true);
                 help_text("Restart Dekui after installing or changing a texture pack.");
                 if(ImGui::Button("Toggle fullscreen"))fullscreen.store(true);
@@ -1259,7 +1270,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
             if(ImGui::BeginTabItem("Difficulty")){difficulty_controls();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem("Restoration")){restoration_controls();ImGui::EndTabItem();}
             if(ImGui::BeginTabItem("QOL")){qol_controls();ImGui::EndTabItem();}
-#ifndef __ANDROID__
+#ifndef MM3D_PLAYER_ONLY
             // Opt-in support tools for packaged builds. Never persist this flag in
             // presentation.json or expose the editor's game-modifying controls.
             static const bool diagnostics_enabled =
@@ -1301,7 +1312,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
             if(ImGui::BeginTabItem("Controls")) {
                 text_controls();
                 if(ImGui::Button("Configure controller / keyboard"))PlayerSettings::controls.store(true);
-#ifndef __ANDROID__
+#ifndef MM3D_PLAYER_ONLY
                 if(ImGui::Button("Fullscreen shortcut..."))PlayerSettings::fullscreen_shortcut.store(true);
                 if(ImGui::Button("Custom textures shortcut..."))PlayerSettings::textures_shortcut.store(true);
 #endif
@@ -1310,7 +1321,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
             }
             if(ImGui::BeginTabItem("About")) {
                 ImGui::TextWrapped("Dekui uses Azahar and Project Restoration. It is not affiliated with Nintendo.");
-#ifndef __ANDROID__
+#ifndef MM3D_PLAYER_ONLY
                 if(ImGui::Button("Licenses and credits"))about.store(true);
 #endif
                 ImGui::EndTabItem();
@@ -1328,7 +1339,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
             ImGui::EndPopup();
         }
         }
-#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(__ANDROID__)
+#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(MM3D_PLAYER_ONLY)
         else {
         if(ImGui::BeginTabBar("Editor settings")) {
         if(ImGui::BeginTabItem("General")){general_controls();ImGui::EndTabItem();}
@@ -1463,7 +1474,7 @@ void Overlay::Draw(vk::CommandBuffer command, vk::Framebuffer framebuffer,
         if(ImGui::BeginTabItem("Controls")) {
             text_controls();
             if(ImGui::Button("Configure controller / keyboard"))PlayerSettings::controls.store(true);
-#ifndef __ANDROID__
+#ifndef MM3D_PLAYER_ONLY
                 if(ImGui::Button("Fullscreen shortcut..."))PlayerSettings::fullscreen_shortcut.store(true);
                 if(ImGui::Button("Custom textures shortcut..."))PlayerSettings::textures_shortcut.store(true);
 #endif

@@ -34,11 +34,11 @@ inline bool ToggleOverlay() {
     return true;
 }
 // Developer builds can preview the exact player UI; shipping has no editor route.
-#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(__ANDROID__)
+#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(MM3D_PLAYER_ONLY)
 inline std::atomic<bool> player_overlay{false};
 #endif
 inline bool PlayerOverlay() {
-#if defined(ENABLE_MM3D_GAME_FOLDER) || defined(__ANDROID__)
+#if defined(ENABLE_MM3D_GAME_FOLDER) || defined(MM3D_PLAYER_ONLY)
     return true;
 #else
     return player_overlay.load();
@@ -46,7 +46,7 @@ inline bool PlayerOverlay() {
 }
 inline bool ToggleOverlayView(bool player) {
     if(!presentation_available.load())return false;
-#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(__ANDROID__)
+#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(MM3D_PLAYER_ONLY)
     const bool same=player_overlay.exchange(player)==player;
     if(overlay_visible.load()&&!same)return true;
 #endif

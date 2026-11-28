@@ -128,11 +128,20 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
     };
     impl->pica.SetInterruptHandler(pica_interrupt);
 
+#ifdef ENABLE_MM3D_PRESENTATION
+    // RefreshAsyncMode keeps PICA on the emulation thread for the MM3D hooks, so the
+    // thread and its shared context would only sit idle.
+    constexpr bool async_gpu_allowed = false;
+#else
+    constexpr bool async_gpu_allowed = true;
+#endif
     if (Settings::values.async_gpu_emulation.GetValue() &&
         Settings::GetWorkingGraphicsAPI() == Settings::GraphicsAPI::OpenGL) {
         LOG_WARNING(HW_GPU,
                     "Async GPU requested with OpenGL. Using the synchronous GPU path because "
                     "renderer resources were created on the primary context");
+    } else if (Settings::values.async_gpu_emulation.GetValue() && !async_gpu_allowed) {
+        LOG_INFO(HW_GPU, "Async GPU disabled by MM3D presentation");
     } else if (Settings::values.async_gpu_emulation.GetValue()) {
         auto context = emu_window.CreateSharedContext();
         if (context) {

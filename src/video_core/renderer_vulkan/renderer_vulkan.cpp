@@ -322,6 +322,7 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
 }
 
 namespace {
+#ifdef ENABLE_LSFG
 Layout::FramebufferLayout ScaleLayoutToNative(const Layout::FramebufferLayout& layout,
                                               u32 resolution_scale) {
     const u32 native_top = layout.is_rotated ? Core::kScreenTopWidth : Core::kScreenTopHeight;
@@ -381,6 +382,7 @@ Layout::FramebufferLayout ScaleLayoutToNative(const Layout::FramebufferLayout& l
         static_cast<s32>(std::lround(layout.cardboard.user_x_shift * scale));
     return reduced;
 }
+#endif
 } // Anonymous namespace
 
 void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,

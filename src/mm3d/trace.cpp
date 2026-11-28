@@ -308,8 +308,11 @@ bool Export(const QString& path, const QString& label) {
             {"float32",u.float32}, {"completed",u.completed}, {"decoded_xyzw",decoded}});
     }
     QJsonArray camera_json;
-    const auto vec=[](const auto& values) { QJsonArray out; for(auto v:values)
-        out.append(std::isfinite(v)?QJsonValue(double(v)):QJsonValue()); return out; };
+    const auto vec=[](const auto& values) {
+        QJsonArray out;
+        for(auto v:values) out.append(std::isfinite(v)?QJsonValue(double(v)):QJsonValue());
+        return out;
+    };
     for(const auto& f:camera_frames) {
         QJsonArray render;
         for(const auto& c:f.render) {

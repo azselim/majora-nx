@@ -148,12 +148,12 @@ public:
     MM3D::MenuBackdrop::Hook menu_backdrop;
     // Temporary editor-only observation of pause ownership and capture lifetime.
     // Never stop the emulator or write guest state; log only bounded changes.
-#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(__ANDROID__)
+#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(MM3D_PLAYER_ONLY)
     std::array<std::array<u32,18>,3> backdrop_trace_previous{};
     std::array<unsigned,3> backdrop_trace_count{};
 #endif
     template<class M> void TraceMenuBackdrop(M& m,unsigned phase) {
-#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(__ANDROID__)
+#if !defined(ENABLE_MM3D_GAME_FOLDER) && !defined(MM3D_PLAYER_ONLY)
         if(phase>=backdrop_trace_count.size()||backdrop_trace_count[phase]>=128)return;
         using H=MM3D::MenuBackdrop::Hook;
         using MM3D::NativeInventory::Pointer;

@@ -25,6 +25,11 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/frontend/applets/default_applets.h"
+#ifdef ENABLE_MM3D_PRESENTATION
+#include "citra_switch/dekui.h"
+#include "core/hle/service/cfg/cfg.h"
+#include "mm3d/player_settings.h"
+#endif
 #include "core/loader/loader.h"
 #include "core/movie.h"
 #include "core/perf_stats.h"
@@ -291,7 +296,38 @@ void EmuThread(std::string path) {
     }
 
     LOG_INFO(Frontend, "Emulation started (program id {:016X})", program_id);
+#ifdef ENABLE_MM3D_PRESENTATION
+    // The DekUI panel writes the requested language; the CFG module belongs to this thread.
+    auto game_language_config = Service::CFG::GetModule(system);
+    MM3D::PlayerSettings::game_language.store(game_language_config->GetSystemLanguage());
+    MM3D::PlayerSettings::game_language_status.store(0);
+    const auto apply_game_language = [&] {
+        using namespace MM3D::PlayerSettings;
+        const int requested = set_game_language.exchange(-1);
+        if (!SupportedLanguage(requested)) {
+            return;
+        }
+        const auto old_language = game_language_config->GetSystemLanguage();
+        game_language_config->SetSystemLanguage(
+            static_cast<Service::CFG::SystemLanguage>(requested));
+        if (game_language_config->GetSystemLanguage() != requested) {
+            game_language_config->SetSystemLanguage(old_language);
+            game_language_status.store(3);
+            game_language.store(old_language);
+            return;
+        }
+        const auto result = game_language_config->UpdateConfigNANDSavegame();
+        if (!result.IsSuccess()) {
+            game_language_config->SetSystemLanguage(old_language);
+        }
+        game_language_status.store(result.IsSuccess() ? 2 : 3);
+        game_language.store(game_language_config->GetSystemLanguage());
+    };
+#endif
     while (!s_stop) {
+#ifdef ENABLE_MM3D_PRESENTATION
+        apply_game_language();
+#endif
         if (s_layout_update_pending.exchange(false, std::memory_order_acq_rel)) {
             system.GPU().UpdateCurrentFramebufferLayout();
             Core::PerfStats::game_frames_updated = true;
@@ -358,6 +394,18 @@ bool BootRom(const std::string& rom_arg) {
         app_loader->ReadProgramId(settings_program_id);
     }
     ApplyPerGameConfig(settings_program_id);
+#ifdef ENABLE_MM3D_PRESENTATION
+    DekUI::PrepareBoot(settings_program_id);
+    // DekUI widens the top screen into a single 16:9 view. A saved per-game config wins.
+    if (settings_program_id == DekUI::kTitleId && !HasPerGameConfig(settings_program_id)) {
+        Settings::values.layout_option = Settings::LayoutOption::TopScreenOnly;
+        Settings::values.swap_screen = false;
+        Settings::values.upright_screen = false;
+        Settings::values.upright_screen_flipped = false;
+        Settings::values.render_3d = Settings::StereoRenderOption::Off;
+        SyncLayoutIndex();
+    }
+#endif
 
     system.ApplySettings();
     Settings::LogSettings();

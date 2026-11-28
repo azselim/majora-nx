@@ -32,7 +32,8 @@ constexpr std::size_t kScaleY = 0x99F8;
 constexpr std::uint64_t kMajoraMask3DTitleId = 0x0004000000125500ULL;
 
 QString OriginalLayout(const char* name) {
-#ifdef ENABLE_MM3D_GAME_FOLDER
+#if defined(ENABLE_MM3D_GAME_FOLDER) || defined(__SWITCH__)
+    // Switch stages the same user tree on the SD card; see tools/mm3d/prepare_switch_release.py.
     return QString::fromStdString(FileUtil::GetUserPath(FileUtil::UserPath::UserDir)) +
         "setup/original/romfs/layout/" + QString::fromLatin1(name);
 #elif defined(__ANDROID__)
