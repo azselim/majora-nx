@@ -25,6 +25,12 @@
 #include "mm3d/native_startup.h"
 #include "mm3d/widescreen_probe.h"
 namespace MM3D {
+#ifdef __SWITCH__
+// CPU interpolation forces software vertex shaders, which Horizon's CPU cannot keep up with.
+inline constexpr bool kDefaultInterpolation60fps = false;
+#else
+inline constexpr bool kDefaultInterpolation60fps = true;
+#endif
 struct Settings {
     SubmenuHeader::Options submenu_header;
     InventoryMenu::Options inventory_menu;
@@ -75,7 +81,7 @@ struct Settings {
     bool hd_pictograph_photos = true;
     DepthOfField::Options depth_of_field;
     AmbientOcclusion::Options ambient_occlusion;
-    bool interpolation_60fps = true;
+    bool interpolation_60fps = kDefaultInterpolation60fps;
     bool interpolation_cpu_vertices = true;
     bool classic_saving = false;
     bool classic_double_time = false;

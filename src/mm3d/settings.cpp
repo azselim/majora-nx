@@ -383,7 +383,7 @@ bool Settings::Load(const QString& path) {
         float(object.value("depth_of_field_focus").toDouble(600)),
         float(object.value("depth_of_field_transition").toDouble(1200)),
         float(object.value("depth_of_field_strength").toDouble(1.5))});
-    interpolation_60fps = object.value("interpolation_60fps").toBool(true);
+    interpolation_60fps = object.value("interpolation_60fps").toBool(kDefaultInterpolation60fps);
     interpolation_cpu_vertices = object.value("interpolation_cpu_vertices").toBool(true);
     red_potion_hearts = std::clamp(object.value("red_potion_hearts").toInt(20),1,20);
     blue_potion_hearts = std::clamp(object.value("blue_potion_hearts").toInt(20),1,20);

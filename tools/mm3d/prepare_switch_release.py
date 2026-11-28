@@ -44,6 +44,11 @@ def stage(rom, user, selected):
     settings['source_archive'] = 'setup/original/romfs/layout/Joker.Main.Play.SubMenu.gar'
     settings['fade_source'] = 'setup/original/romfs/layout/Joker.gar'
     notebook.write_text(json.dumps(settings, indent=2)+'\n')
+    # 60fps CPU interpolation turns off hardware shaders, which the Switch cannot run without.
+    presentation = defaults/'presentation.json'
+    settings = json.loads(presentation.read_text())
+    settings['interpolation_60fps'] = False
+    presentation.write_text(json.dumps(settings, indent=2)+'\n')
     rom_sha256 = json.loads((RESOURCES/'supported-rom.json').read_text())['main_partition_sha256']
     (user/'setup/ready.json').write_text(json.dumps({
         'version': 1, 'resource_version': RESOURCE_VERSION,
