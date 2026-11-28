@@ -74,7 +74,8 @@ def copy_rom(rom, target):
             return destination
         raise ValueError(f'{destination} already exists and is a different file; remove it first.')
     destination.parent.mkdir(parents=True, exist_ok=True)
-    partial = destination.with_suffix('.cci.part')
+    # validate() only accepts .cci/.3ds names.
+    partial = destination.with_name('mm3d.partial.cci')
     shutil.copyfile(rom, partial)
     validate(partial)
     partial.rename(destination)

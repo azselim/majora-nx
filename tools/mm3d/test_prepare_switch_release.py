@@ -1,9 +1,17 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import layout_migration
-from prepare_switch_release import TITLE_ID, install
+import prepare_switch_release
+from prepare_switch_release import TITLE_ID, copy_rom, install
+
+
+def validate_container_name(path):
+    # probe_rom.probe() rejects anything not named .3ds/.cci before reading it.
+    if path.suffix.lower() not in ('.3ds', '.cci'):
+        raise ValueError('Select a decrypted .3ds or .cci dump')
 
 
 def staged_tree(root, marker):
@@ -37,6 +45,18 @@ class InstallTest(unittest.TestCase):
             self.assertFalse((target/'load/mods'/TITLE_ID/'stale.bin').exists())
             self.assertEqual((target/'setup/ready.json').read_text(), 'new')
             self.assertEqual((target/'sdmc/save.bin').read_text(), 'save')
+
+
+class CopyRomTest(unittest.TestCase):
+    def test_copy_validates_and_lands_as_cci(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rom, target = Path(tmp)/'game.3ds', Path(tmp)/'target'
+            rom.write_bytes(b'rom')
+            with mock.patch.object(prepare_switch_release, 'validate', validate_container_name):
+                destination = copy_rom(rom, target)
+            self.assertEqual(destination, target/'roms/mm3d.cci')
+            self.assertEqual(destination.read_bytes(), b'rom')
+            self.assertEqual([p.name for p in (target/'roms').iterdir()], ['mm3d.cci'])
 
 
 if __name__ == '__main__':
