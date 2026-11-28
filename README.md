@@ -193,11 +193,14 @@ The current build requires DevkitPro. Please install from here [DevkitPro Instal
 - switch-libpng
 - switch-zlib
 - switch-curl
+- switch-libjpeg-turbo
+- switch-libexpat *(required by NXVK)*
 - switch-ntfs-3g and switch-lwext4 *(optional. Without them USB drives mount FAT and exFAT only\*\*)*
 - switch-mesa *(only for the legacy GLES backend\*)*
 ### System Packages
 - cmake
 - git
+- git-lfs *(the teakra submodule uses it)*
 
 \*The default GPU backend is Vulkan via [NXVK](https://github.com/PalindromicBreadLoaf/nxvk)
 NXVK and switch-mesa cannot be included simultaneously, so the driver must be chosen at buildtime.
