@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="src/citra_switch/icon_majora_nx.jpg" alt="Majora NX icon" width="128">
+</p>
+
 <h1 align="center">Majora NX</h1>
 
 **Majora NX** plays *The Legend of Zelda: Majora's Mask 3D* (USA v1.1) on the Nintendo Switch as an
