@@ -259,10 +259,10 @@ if (ENABLE_MM3D_PRESENTATION)
 endif()
 
 if (DEKOPON)
-    # Folder under sdmc:/switch/ holding config, saves and logs. DekUI builds keep their own so
-    # they can sit beside a regular Dekopon install.
+    # Folder under sdmc:/switch/ holding config, saves and logs. Majora NX keeps its own so it can
+    # sit beside a regular Dekopon install.
     if (ENABLE_MM3D_PRESENTATION)
-        set(DEKOPON_SD_DIR "dekopon-dekui")
+        set(DEKOPON_SD_DIR "majora-nx")
     else()
         set(DEKOPON_SD_DIR "dekopon")
     endif()

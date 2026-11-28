@@ -1478,7 +1478,7 @@ QString QDir::homePath() {
 QString QDir::tempPath() {
 #ifdef __SWITCH__
 #ifndef DEKOPON_SD_DIR
-#define DEKOPON_SD_DIR "dekopon-dekui"
+#define DEKOPON_SD_DIR "majora-nx"
 #endif
     return "sdmc:/switch/" DEKOPON_SD_DIR "/temp";
 #else

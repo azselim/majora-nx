@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Stage Dekopon-DekUI game resources for a Nintendo Switch SD card.
+"""Stage Majora NX game resources for a Nintendo Switch SD card.
 
 Horizon cannot run the desktop setup helper, so run this once on a PC. It builds the same
 verified Restoration/HD HUD mod and original layout extracts as the desktop first launch, laid
-out as the Dekopon-DekUI user folder. Copy the output's ``switch`` folder to the SD card root.
+out as the Majora NX user folder. Copy the output's ``switch`` folder to the SD card root.
 
 Existing DekUI settings (config/mm3d-local) are kept; game resources are replaced.
 """
@@ -24,7 +24,7 @@ from upgrade_game_resources import RESOURCE_VERSION  # noqa: E402
 import layout_migration  # noqa: E402
 
 TITLE_ID = '0004000000125500'
-SD_DIR = 'dekopon-dekui'
+SD_DIR = 'majora-nx'
 
 
 def stage(rom, user, selected):

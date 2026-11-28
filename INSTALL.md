@@ -2,7 +2,7 @@
 
 ## What you need
 
-- A Switch running homebrew (Atmosphère), with the Dekopon-DekUI `.nro`.
+- A Switch running homebrew (Atmosphère), with the Majora NX `.nro`.
 - A decrypted Majora's Mask 3D **USA v1.1** game-card dump in `.cci` or `.3ds` format, from a card with v1.1 preinstalled.
 - A PC with Python 3.9 or newer for the one-time setup step. Horizon cannot run the desktop setup helper, so the game resources are built on the PC.
 
@@ -19,16 +19,16 @@ python3 tools/mm3d/prepare_switch_release.py --rom /path/to/mm3d.cci --output /p
 `--output` can be the SD card itself or any folder whose contents you then copy to the SD card root. The script:
 
 - checks that the game is the supported USA v1.1 dump;
-- builds the Restoration/HD HUD mod in `switch/dekopon-dekui/load/mods/0004000000125500/`;
-- extracts the original layouts DekUI needs to `switch/dekopon-dekui/setup/original/`;
-- installs default DekUI settings in `switch/dekopon-dekui/config/mm3d-local/` (existing settings are kept);
-- copies the game to `switch/dekopon-dekui/roms/mm3d.cci` (skip with `--skip-rom` if it is already there).
+- builds the Restoration/HD HUD mod in `switch/majora-nx/load/mods/0004000000125500/`;
+- extracts the original layouts DekUI needs to `switch/majora-nx/setup/original/`;
+- installs default DekUI settings in `switch/majora-nx/config/mm3d-local/` (existing settings are kept);
+- copies the game to `switch/majora-nx/roms/mm3d.cci` (skip with `--skip-rom` if it is already there).
 
-Re-run the script after updating Dekopon-DekUI so the game resources match the new release. It replaces only the mod and setup files; saves and settings are untouched.
+Re-run the script after updating Majora NX so the game resources match the new release. It replaces only the mod and setup files; saves and settings are untouched.
 
 ## 2. Install the app
 
-Copy `dekopon-dekui.nro` to `sdmc:/switch/` (or any folder the Homebrew Menu scans) and launch it. Dekopon-DekUI keeps its data in `sdmc:/switch/dekopon-dekui/`, separate from a regular Dekopon install, so the two can be used side by side.
+Copy `majora-nx.nro` to `sdmc:/switch/` (or any folder the Homebrew Menu scans) and launch it. Majora NX keeps its data in `sdmc:/switch/majora-nx/`, separate from a regular Dekopon install, so the two can be used side by side.
 
 Launch the game from the library. **Screen Layout** defaults to **Top screen only**. It is a normal saved setting: change it in **Settings > Layout** or the quick menu's **Display** page, and override it per game like any other setting.
 
@@ -45,8 +45,8 @@ Game touchscreen input is disabled while DekUI's single-screen presentation is a
 
 ## Translations
 
-To import a fan translation, copy its translated `romfs` folder to `sdmc:/switch/dekopon-dekui/dekui/translation/romfs`, then choose **Import translation folder** in the DekUI QOL tab and restart the game.
+To import a fan translation, copy its translated `romfs` folder to `sdmc:/switch/majora-nx/dekui/translation/romfs`, then choose **Import translation** on the quick menu's **Majora's Mask** page, turn on **Use imported translation** and restart the game.
 
 ## Updates and saves
 
-Back up `sdmc:/switch/dekopon-dekui/` before updating. The in-app updater is disabled in this build so it can never replace Dekopon-DekUI with a regular Dekopon release; download new releases manually.
+Back up `sdmc:/switch/majora-nx/` before updating. The in-app updater is disabled in this build so it can never replace Majora NX with a regular Dekopon release; download new releases manually.
