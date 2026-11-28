@@ -5,7 +5,6 @@
 #include <cstdlib>
 #include <utility>
 #include <imgui.h>
-#include <switch.h>
 
 #include "citra_switch/config.h"
 #include "citra_switch/dekui.h"
@@ -26,7 +25,7 @@
 namespace SwitchFrontend::DekUI {
 namespace {
 
-constexpr std::uint64_t kChord = HidNpadButton_L | HidNpadButton_R | HidNpadButton_Minus;
+constexpr std::uint64_t kChord = Button::L | Button::R | Button::Minus;
 // Horizon reports touches in handheld panel pixels regardless of the output resolution.
 constexpr float kTouchWidth = 1280.f;
 constexpr float kTouchHeight = 720.f;
@@ -34,28 +33,28 @@ constexpr float kTouchHeight = 720.f;
 constexpr std::array<std::pair<std::uint64_t, ImGuiKey>, 22> kGamepad{{
     // ImGui's navigation semantics: FaceDown activates and FaceRight cancels, which is where
     // Nintendo puts confirm (A) and back (B) in its own UI.
-    {HidNpadButton_A, ImGuiKey_GamepadFaceDown},
-    {HidNpadButton_B, ImGuiKey_GamepadFaceRight},
-    {HidNpadButton_X, ImGuiKey_GamepadFaceUp},
-    {HidNpadButton_Y, ImGuiKey_GamepadFaceLeft},
-    {HidNpadButton_Up, ImGuiKey_GamepadDpadUp},
-    {HidNpadButton_Down, ImGuiKey_GamepadDpadDown},
-    {HidNpadButton_Left, ImGuiKey_GamepadDpadLeft},
-    {HidNpadButton_Right, ImGuiKey_GamepadDpadRight},
-    {HidNpadButton_L, ImGuiKey_GamepadL1},
-    {HidNpadButton_R, ImGuiKey_GamepadR1},
-    {HidNpadButton_ZL, ImGuiKey_GamepadL2},
-    {HidNpadButton_ZR, ImGuiKey_GamepadR2},
-    {HidNpadButton_StickL, ImGuiKey_GamepadL3},
-    {HidNpadButton_StickR, ImGuiKey_GamepadR3},
-    {HidNpadButton_StickLUp, ImGuiKey_GamepadLStickUp},
-    {HidNpadButton_StickLDown, ImGuiKey_GamepadLStickDown},
-    {HidNpadButton_StickLLeft, ImGuiKey_GamepadLStickLeft},
-    {HidNpadButton_StickLRight, ImGuiKey_GamepadLStickRight},
-    {HidNpadButton_StickRUp, ImGuiKey_GamepadRStickUp},
-    {HidNpadButton_StickRDown, ImGuiKey_GamepadRStickDown},
-    {HidNpadButton_StickRLeft, ImGuiKey_GamepadRStickLeft},
-    {HidNpadButton_StickRRight, ImGuiKey_GamepadRStickRight},
+    {Button::A, ImGuiKey_GamepadFaceDown},
+    {Button::B, ImGuiKey_GamepadFaceRight},
+    {Button::X, ImGuiKey_GamepadFaceUp},
+    {Button::Y, ImGuiKey_GamepadFaceLeft},
+    {Button::Up, ImGuiKey_GamepadDpadUp},
+    {Button::Down, ImGuiKey_GamepadDpadDown},
+    {Button::Left, ImGuiKey_GamepadDpadLeft},
+    {Button::Right, ImGuiKey_GamepadDpadRight},
+    {Button::L, ImGuiKey_GamepadL1},
+    {Button::R, ImGuiKey_GamepadR1},
+    {Button::ZL, ImGuiKey_GamepadL2},
+    {Button::ZR, ImGuiKey_GamepadR2},
+    {Button::StickL, ImGuiKey_GamepadL3},
+    {Button::StickR, ImGuiKey_GamepadR3},
+    {Button::StickLUp, ImGuiKey_GamepadLStickUp},
+    {Button::StickLDown, ImGuiKey_GamepadLStickDown},
+    {Button::StickLLeft, ImGuiKey_GamepadLStickLeft},
+    {Button::StickLRight, ImGuiKey_GamepadLStickRight},
+    {Button::StickRUp, ImGuiKey_GamepadRStickUp},
+    {Button::StickRDown, ImGuiKey_GamepadRStickDown},
+    {Button::StickRLeft, ImGuiKey_GamepadRStickLeft},
+    {Button::StickRRight, ImGuiKey_GamepadRStickRight},
 }};
 
 std::uint64_t s_sent_keys{};
@@ -210,7 +209,7 @@ FrameResult Update(std::uint64_t held, std::uint64_t prev_held, const InputState
         // Swallow the frame that closed the panel so the chord's buttons don't reach the game.
         return chord_edge ? FrameResult::Consumed : FrameResult::Pass;
     }
-    if ((held & HidNpadButton_Plus) && !(prev_held & HidNpadButton_Plus)) {
+    if ((held & Button::Plus) && !(prev_held & Button::Plus)) {
         Suspend();
         return FrameResult::Consumed;
     }

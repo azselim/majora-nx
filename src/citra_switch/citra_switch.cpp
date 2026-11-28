@@ -32,6 +32,25 @@ size_t __nx_heap_size = 0;
 
 namespace {
 
+namespace DekUIButton = SwitchFrontend::DekUI::Button;
+static_assert(DekUIButton::A == HidNpadButton_A && DekUIButton::B == HidNpadButton_B &&
+              DekUIButton::X == HidNpadButton_X && DekUIButton::Y == HidNpadButton_Y);
+static_assert(DekUIButton::StickL == HidNpadButton_StickL &&
+              DekUIButton::StickR == HidNpadButton_StickR);
+static_assert(DekUIButton::L == HidNpadButton_L && DekUIButton::R == HidNpadButton_R &&
+              DekUIButton::ZL == HidNpadButton_ZL && DekUIButton::ZR == HidNpadButton_ZR);
+static_assert(DekUIButton::Plus == HidNpadButton_Plus && DekUIButton::Minus == HidNpadButton_Minus);
+static_assert(DekUIButton::Left == HidNpadButton_Left && DekUIButton::Up == HidNpadButton_Up &&
+              DekUIButton::Right == HidNpadButton_Right && DekUIButton::Down == HidNpadButton_Down);
+static_assert(DekUIButton::StickLLeft == HidNpadButton_StickLLeft &&
+              DekUIButton::StickLUp == HidNpadButton_StickLUp &&
+              DekUIButton::StickLRight == HidNpadButton_StickLRight &&
+              DekUIButton::StickLDown == HidNpadButton_StickLDown);
+static_assert(DekUIButton::StickRLeft == HidNpadButton_StickRLeft &&
+              DekUIButton::StickRUp == HidNpadButton_StickRUp &&
+              DekUIButton::StickRRight == HidNpadButton_StickRRight &&
+              DekUIButton::StickRDown == HidNpadButton_StickRDown);
+
 constexpr std::array<std::pair<u64, SwitchFrontend::InputButton>, 16> button_map{{
     {HidNpadButton_A, SwitchFrontend::InputButton::A},
     {HidNpadButton_B, SwitchFrontend::InputButton::B},

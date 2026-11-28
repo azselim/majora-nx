@@ -210,11 +210,14 @@ The current build requires DevkitPro. Please install from here [DevkitPro Instal
 - switch-libpng
 - switch-zlib
 - switch-curl
+- switch-libjpeg-turbo
+- switch-libexpat *(required by NXVK)*
 - switch-ntfs-3g and switch-lwext4 *(optional. Without them USB drives mount FAT and exFAT only\*\*)*
 - switch-mesa *(only for the legacy GLES backend\*)*
 ### System Packages
 - cmake
 - git
+- git-lfs
 
 \*The default GPU backend is Vulkan via [NXVK](https://github.com/PalindromicBreadLoaf/nxvk)
 NXVK and switch-mesa cannot be included simultaneously, so the driver must be chosen at buildtime.
@@ -236,6 +239,13 @@ Please follow that and create a libnvk.a file. Once you've done that you can ret
 
 Configuring looks for `switch/build/cross/src/nouveau/vulkan/libnvk.a` under `externals/nxvk`.
 If you built nxvk in-place, it should be found automatically.
+
+On macOS, NXVK's Makefile needs GNU Make 4 (`brew install make`, which installs `gmake`), and Docker can stand
+in for Podman:
+```shell
+git clone https://github.com/PalindromicBreadLoaf/nxvk.git externals/nxvk
+cd externals/nxvk && gmake CONTAINER=docker driver
+```
 
 ## 3. Configure
 ```shell
