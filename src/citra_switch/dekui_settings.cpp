@@ -194,6 +194,22 @@ constexpr std::array<const char*, 2> kAudioModes{"Balanced", "Accurate HLE"};
 void BuildGame(std::vector<SettingEntry>& out) {
     Page page{out, QuickSection::MM3D};
 
+    page.Group("Status");
+    {
+        SettingEntry& entry = page.Add(
+            "DekUI unavailable", "",
+            [] {
+                if (!DekUI::IsSupportedTitle()) {
+                    return fmt::format("Game {:016X} is not MM3D (USA)", DekUI::BootedProgramId());
+                }
+                return std::string{"Overlay not running"};
+            },
+            [](int) {});
+        entry.quick_visible = [] {
+            return !(DekUI::IsSupportedTitle() && PlayerMenu::Available());
+        };
+    }
+
     page.Group("Graphics");
     page.Choice(
         "Frame rate",

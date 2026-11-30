@@ -21,6 +21,7 @@ namespace {
 
 bool s_hint_pending{};
 bool s_supported_title{};
+std::uint64_t s_program_id{};
 
 } // namespace
 
@@ -59,11 +60,18 @@ void PrepareBoot(std::uint64_t program_id) {
         LOG_INFO(Frontend, "Reset MM3D shader and pipeline caches before renderer startup");
     }
     s_hint_pending = true;
+    s_program_id = program_id;
     s_supported_title = program_id == kTitleId;
+    LOG_INFO(Frontend, "DekUI: program id {:016X}, supported title: {}", program_id,
+             s_supported_title);
 }
 
 bool IsSupportedTitle() {
     return s_supported_title;
+}
+
+std::uint64_t BootedProgramId() {
+    return s_program_id;
 }
 
 void Update() {

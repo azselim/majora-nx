@@ -570,6 +570,7 @@ Overlay::Overlay(const Vulkan::Instance& instance, vk::Format format, unsigned i
                   state.notebook.output_archive.c_str());
     Profiles::Load(state.directory.toStdString());
     PlayerMenu::Publish(state.settings);
+    LOG_INFO(Render_Vulkan, "DekUI overlay ready, settings published to the quick menu");
     host_present_attempts.store(0);
     overlay_visible.store(false);
     presentation_available.store(true);
@@ -577,6 +578,7 @@ Overlay::Overlay(const Vulkan::Instance& instance, vk::Format format, unsigned i
 }
 Overlay::~Overlay() {
     PlayerMenu::Withdraw();
+    LOG_INFO(Render_Vulkan, "DekUI overlay closed, settings withdrawn from the quick menu");
     if(impl->menu_save_at>=0)impl->settings.Save(impl->directory+"presentation.json");
     Fog::disabled.store(false);
     WidescreenProbe::Stop();

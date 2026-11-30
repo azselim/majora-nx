@@ -28,6 +28,9 @@ void PrepareBoot(std::uint64_t program_id);
 // Whether the running game is the one DekUI supports, so its settings apply.
 bool IsSupportedTitle();
 
+// The program id the current session booted with.
+std::uint64_t BootedProgramId();
+
 // Called once per frontend loop iteration while a game runs.
 void Update();
 
