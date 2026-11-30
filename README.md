@@ -22,6 +22,9 @@ Azahar (3DS emulator, 2126.1.1)
 
 Majora NX is an independent project. Please don't report its issues to Azahar, Dekopon or DekUI.
 
+The current version is **0.1.0**, built on Dekopon 3.0.0-RC1. Download `majora-nx.nro` from
+[Releases](https://github.com/azselim/majora-nx/releases).
+
 **I have no real plans to maintain this,** so please fork the project and play with it as you'd like.
 
 ## What you get
@@ -44,9 +47,14 @@ output, USB storage, save management and the rest of
 - **One menu.** DekUI's settings are pages in Dekopon's quick menu (**+ and -**) rather than a separate
   overlay. **Majora's Mask** covers graphics, difficulty, restoration, quality of life, controls, audio
   and maintenance. **HUD Layout** covers HUD scale, opacity, padding and per-element positions. They
-  appear only while Majora's Mask 3D runs.
+  appear only while Majora's Mask 3D runs (currently broken on some setups, see
+  [#1](https://github.com/azselim/majora-nx/issues/1)).
 - **Switch defaults.** The game starts at its original 30 FPS with hardware shaders on, and in the
   **Top screen only** layout. The layout is a normal saved setting you can change globally or per game.
+- **Shader stutter.** Async shader compilation and DekUI's hybrid shaders are on by default, so new
+  areas and enemies no longer freeze the game for seconds while their shaders compile. Both are in
+  **Settings > Graphics > Shaders** and the quick menu's **Graphics** page.
+- **Boots straight into the game**, with the game list one quick-menu exit away.
 - **Switch build fixes.** DekUI's code builds with devkitA64 and NXVK: no Qt (a small
   standard-library shim replaces it), no shell helpers, and no type clashes with libnx.
 - **Menu input.** Held directions repeat in the quick menu, so long lists and HUD positions are quick to
@@ -71,6 +79,21 @@ In short:
    quick menu returns to the game list. Turn this off with **Settings > General > Boot Game On Launch**.
 
 Majora NX keeps everything in `sdmc:/switch/majora-nx/`, so it can sit beside a regular Dekopon install.
+
+## Performance
+
+3DS emulation is demanding on the Switch, and some scenes still slow down. If you have
+[sys-clk](https://github.com/retronx-team/sys-clk), raising the clocks is worth trying:
+
+- **CPU 1785 MHz** in both handheld and docked. This is within Nintendo's own limits; the console
+  already uses it for loading screens.
+- **GPU 768 MHz** in handheld, especially at 2x internal resolution. This is the docked speed.
+
+sys-clk applies profiles per title. Homebrew launched by holding R on a game runs under that game's
+title, so its profile also changes that game. To give Majora NX its own profile, install a forwarder
+for `majora-nx.nro` (for example with [Sphaira](https://github.com/ITotalJustice/sphaira)'s
+**Install Forwarder**), launch Majora NX from the home screen, then use sys-clk's overlay
+(**Edit app profile**) while it runs. Going past these clocks needs an overclocking loader and is riskier.
 
 ## Controls
 

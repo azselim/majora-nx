@@ -43,6 +43,10 @@ Majora NX boots straight into `roms/mm3d.cci` when it finds it, and quitting the
 
 Game touchscreen input is disabled while DekUI's single-screen presentation is active.
 
+## Performance
+
+Async and hybrid shaders are on by default to avoid long freezes the first time new areas and enemies appear. If you use sys-clk, the README's **Performance** section has recommended clocks and explains how to give Majora NX its own profile through a forwarder.
+
 ## Translations
 
 To import a fan translation, copy its translated `romfs` folder to `sdmc:/switch/majora-nx/dekui/translation/romfs`, then choose **Import translation** on the quick menu's **Majora's Mask** page, turn on **Use imported translation** and restart the game.

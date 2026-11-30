@@ -262,6 +262,8 @@ if (DEKOPON)
     # Folder under sdmc:/switch/ holding config, saves and logs. Majora NX keeps its own so it can
     # sit beside a regular Dekopon install.
     if (ENABLE_MM3D_PRESENTATION)
+        # Majora NX is versioned on its own; Dekopon's version is noted in the README.
+        set(DEKOPON_VERSION "0.1.0")
         set(DEKOPON_SD_DIR "majora-nx")
     else()
         set(DEKOPON_SD_DIR "dekopon")
