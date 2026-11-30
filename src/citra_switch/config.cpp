@@ -175,6 +175,13 @@ private:
     void ReadValues() {
         ReadRegistry();
 
+#ifdef ENABLE_MM3D_PRESENTATION
+        // Configs from before Hybrid Shaders saved async compilation off by default.
+        if (config->Get("Renderer", "hybrid_shaders", kAbsentValue) == kAbsentValue) {
+            Settings::values.async_shader_compilation = true;
+        }
+#endif
+
         if (Settings::values.render_3d.GetValue() == Settings::StereoRenderOption::Off) {
             Settings::values.factor_3d = 0;
         }

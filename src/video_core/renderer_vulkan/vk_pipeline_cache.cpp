@@ -127,6 +127,7 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
           instance, vk::ShaderStageFlagBits::eVertex,
           GLSL::GenerateTrivialVertexShader(instance.IsShaderClipDistanceSupported(), true)} {
 #ifdef ENABLE_MM3D_PRESENTATION
+    hybrid_enabled = Settings::values.hybrid_shaders.GetValue();
     if (const char* option = std::getenv("DEKUI_HYBRID_SHADERS")) {
         hybrid_enabled = std::string_view{option} == "1" || std::string_view{option} == "force";
         hybrid_force = std::string_view{option} == "force";

@@ -841,8 +841,15 @@ void BuildGraphics(std::vector<SettingEntry>& out) {
                  "Compiles CPU-side PICA shaders to native code instead of interpreting them."},
                 v.use_shader_jit);
     t << Toggle({"Async Shader Compilation",
-                 "Builds shaders on a background thread. Cuts hitching at the cost of one-time visual bugs."},
+                 "Builds shaders on a background thread. Cuts hitching at the cost of one-time visual bugs.",
+                 EntryFlag::Restart, QuickSection::Graphics},
                 v.async_shader_compilation);
+#ifdef ENABLE_MM3D_PRESENTATION
+    t << Toggle({"Hybrid Shaders",
+                 "Draws new effects with a general shader while their own one builds. Majora's Mask only.",
+                 EntryFlag::Restart, QuickSection::Graphics},
+                v.hybrid_shaders);
+#endif
     t << Toggle({"Disk Shader Cache",
                  "Keeps compiled shaders on the SD card so later runs hitch less."},
                 v.use_disk_shader_cache);

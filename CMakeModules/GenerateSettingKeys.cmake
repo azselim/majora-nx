@@ -43,6 +43,7 @@ foreach(KEY IN ITEMS
     "async_gpu_emulation"
     "strict_gpu_sync"
     "async_shader_compilation"
+    "hybrid_shaders"
     "async_presentation"
     "use_hw_shader"
     "use_disk_shader_cache"

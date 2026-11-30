@@ -568,7 +568,15 @@ struct Values {
     SwitchableSetting<bool> skip_cpu_write{false, Keys::skip_cpu_write};
     SwitchableSetting<bool> async_gpu_emulation{false, Keys::async_gpu_emulation};
     SwitchableSetting<bool> strict_gpu_sync{false, Keys::strict_gpu_sync};
+#if defined(__SWITCH__) && defined(ENABLE_MM3D_PRESENTATION)
+    // Majora NX stalls for seconds on first sight of new areas and enemies without these.
+    SwitchableSetting<bool> async_shader_compilation{true, Keys::async_shader_compilation};
+    // Draws with DekUI's interpreted TEV fallback while the specialised pipeline builds.
+    Setting<bool> hybrid_shaders{true, Keys::hybrid_shaders};
+#else
     SwitchableSetting<bool> async_shader_compilation{false, Keys::async_shader_compilation};
+    Setting<bool> hybrid_shaders{false, Keys::hybrid_shaders};
+#endif
     SwitchableSetting<bool> async_presentation{true, Keys::async_presentation};
     SwitchableSetting<bool> use_hw_shader{true, Keys::use_hw_shader};
     SwitchableSetting<bool> use_disk_shader_cache{true, Keys::use_disk_shader_cache};

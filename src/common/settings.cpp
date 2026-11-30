@@ -100,6 +100,7 @@ void LogSettings() {
     log_setting("Renderer_AsyncGPU", values.async_gpu_emulation.GetValue());
     log_setting("Renderer_StrictGPUSync", values.strict_gpu_sync.GetValue());
     log_setting("Renderer_AsyncShaders", values.async_shader_compilation.GetValue());
+    log_setting("Renderer_HybridShaders", values.hybrid_shaders.GetValue());
     log_setting("Renderer_AsyncPresentation", values.async_presentation.GetValue());
     log_setting("Renderer_SpirvShaderGen", values.spirv_shader_gen.GetValue());
     log_setting("Renderer_DisableSpirvOptimizer", values.disable_spirv_optimizer.GetValue());
